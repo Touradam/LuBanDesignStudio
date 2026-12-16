@@ -136,6 +136,7 @@ export default function Studio() {
             <Button disabled={locked} onClick={() => void e.reset(true)}><Layers />Open sample</Button>
             <Button disabled={locked} onClick={() => upload.current?.click()}><FolderOpen />Open .luban</Button>
             <Button disabled={locked} onClick={e.save}><Save />Save locally</Button>
+            {e.recover && <Button onClick={e.recover}><Download />Recover original</Button>}
             <Button onClick={e.download}><Download />Download .luban</Button>
           </div>
         </>}
@@ -203,7 +204,9 @@ export default function Studio() {
       {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} /></aside>}
     </div>
     <Timeline editor={e} />
-    {e.error && <div className="notice" role="alert">{e.error}<IconButton icon={X} title="Dismiss" click={() => e.setError("")} /></div>}
+    {e.error && <div className="notice" role="alert">{e.error}
+      {e.recover && <Button variant="default" onClick={e.recover}>Recover original</Button>}
+      <IconButton icon={X} title="Dismiss" click={() => e.setError("")} /></div>}
     {drag && <div className="drop" onDragLeave={() => setDrag(false)}>Drop a .luban project here</div>}
     <dialog ref={help}>
       <div className="panel-head">Studio guide<IconButton icon={X} title="Close" click={() => help.current?.close()} /></div>

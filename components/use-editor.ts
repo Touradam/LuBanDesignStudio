@@ -1,19 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
-import { Geometry, type SceneData } from "../lib/geometry";
+import { Geometry, regenerate, type SceneData } from "../lib/geometry";
+import { ProjectSlot } from "../lib/persistence";
+import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  replace, storageKey, zero, type Document, type Part, type Project, type Shape,
+  addBody, putSketch, replace, zero, type Document, type Part, type Project, type Shape,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
-type State = { doc: Document; scene: SceneData };
+type State = { doc: Document; scene: SceneData; text?: string };
 export type Tool = "select" | "translate" | "rotate";
 export type Editor = ReturnType<typeof useEditor>;
 const initial = sample();
 
+function downloadFile(text: string, name: string) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  link.download = `${name.replace(/[^\p{L}\p{N} _-]/gu, "_")}.luban`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export function useEditor() {
   const geometry = useRef<Geometry | null>(null);
+  const slot = useRef(new ProjectSlot());
+  const [recovery, setRecovery] = useState<string | null>(null);
   const locked = useRef(false);
   const [state, setState] = useState<State>({ doc: initial, scene: new Map() });
   const [preview, setPreview] = useState<State>();
@@ -31,38 +43,39 @@ export function useEditor() {
   const project = current(display.doc);
   const part = project.parts.find(p => p.id === selected);
 
-  function save(doc: Document) {
+  function save({ doc, text }: State) {
     try {
-      localStorage.setItem(storageKey, encode(doc));
+      slot.current.write(localStorage, text ?? encode(doc));
       setSaved(true);
-    } catch {
+    } catch (err) {
       setSaved(false);
-      setError("Local save unavailable. Download a .luban backup before leaving.");
+      setError(`Not saved. Download a .luban backup before leaving. ${message(err)}`);
     }
   }
   useEffect(() => {
     const engine = geometry.current = new Geometry();
     let active = true;
     async function load() {
-      let doc = initial;
-      let raw: string | null = null;
+      const source = slot.current = new ProjectSlot();
       try {
-        raw = localStorage.getItem(storageKey);
-        if (raw) doc = decode(raw);
-      } catch {
-        setError("Local document unavailable or invalid. Showing the sample. Editing will replace the local save.");
-      }
-      try {
-        const scene = await engine.build(current(doc));
+        const doc = source.read(localStorage) ?? initial;
+        const next = await regenerate(doc, engine);
         if (!active) return;
-        setState({ doc, scene });
+        source.accept();
+        setState(next);
         setSelected(current(doc).parts.find(p => p.id === "lid")?.id ?? current(doc).parts[0]?.id ?? "");
-        setSaved(Boolean(raw && doc !== initial));
+        if (source.legacy) save(next);
+        else setSaved(doc !== initial);
         setFrame(f => f + 1);
       } catch (err) {
-        if (active) {
-          setState({ doc, scene: new Map() });
-          setError(`CAD startup failed: ${message(err)}. Use a recent browser or reload.`);
+        if (!active) return;
+        setRecovery(source.raw);
+        setError(`Could not open local project: ${message(err)} Showing the sample. Original data retained.`);
+        try {
+          const fallback = await regenerate(initial, engine);
+          if (active) setState(fallback);
+        } catch (failure) {
+          if (active) setError(`CAD unavailable: ${message(failure)}. Reload in a recent WebGL 2 browser.`);
         }
       } finally {
         if (active) setBusy(false);
@@ -80,30 +93,30 @@ export function useEditor() {
   function apply(next: State) {
     setState(next);
     setPreview(undefined);
-    save(next.doc);
+    save(next);
   }
   async function transact(make: () => Document, options: { id?: string; fit?: boolean; propose?: boolean } = {}) {
-    if (locked.current || busy || preview || !geometry.current) return;
+    if (locked.current || busy || preview || !geometry.current) return false;
     locked.current = true;
     setBusy(true);
     setError("");
     try {
-      const doc = make();
-      encode(doc);
-      const scene = await geometry.current.build(current(doc));
+      const nextState = await regenerate(make(), geometry.current);
       if (options.propose) {
-        setPreview({ doc, scene });
+        setPreview(nextState);
         setTool("select");
       } else {
-        apply({ doc, scene });
+        apply(nextState);
         const nextId = options.id ?? selected;
-        const next = current(doc).parts.find(p => p.id === nextId);
+        const next = current(nextState.doc).parts.find(p => p.id === nextId);
         setSelected(next?.id ?? "");
         if (!next?.visible || options.fit) { isolate(false); setTool("select"); }
         if (options.fit) setFrame(f => f + 1);
       }
+      return true;
     } catch (err) {
       setError(message(err));
+      return false;
     } finally {
       locked.current = false;
       setBusy(false);
@@ -122,9 +135,7 @@ export function useEditor() {
           position: [source.position[0] + w + 5, source.position[1], source.position[2]] }
       : { id, name: `${kind} ${project.parts.length + 1}`, group: "Bodies", visible: true,
           position: [0, 0, top + h / 2], rotation: zero, shape, material: "Aluminum" };
-    return transact(() => commit(state.doc, source ? "Duplicate" : `Add ${kind}`, {
-      ...project, parts: [...project.parts, item],
-    }), { id, fit: true });
+    return transact(() => commit(state.doc, source ? "Duplicate" : `Add ${kind}`, addBody(project, item)), { id, fit: true });
   }
   function archive(p: Part) {
     // Non-destructive, including after the undo history rolls over.
@@ -140,11 +151,7 @@ export function useEditor() {
   }
   function download() {
     try {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([encode(state.doc)], { type: "application/json" }));
-      link.download = `${current(state.doc).name.replace(/[^\p{L}\p{N} _-]/gu, "_")}.luban`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      downloadFile(state.text ?? encode(state.doc), current(state.doc).name);
     } catch (err) { setError(message(err)); }
   }
   function open(doc: Document) {
@@ -153,7 +160,7 @@ export function useEditor() {
   }
   async function importFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".luban") || file.size > maxBytes)
-      return setError("Choose a .luban project up to 2 MB.");
+      return setError("Choose a .luban project up to 6 MB.");
     try { await open(decode(await file.text())); }
     catch (err) { setError(`Cannot open project: ${message(err)}`); }
   }
@@ -162,7 +169,10 @@ export function useEditor() {
     project, doc: state.doc, scene: display.scene, part, busy, saved, frame, error, setError,
     select, isolated, isolate, tool, setTool, snap, setSnap, units, setUnits, factor,
     preview, propose, approve: () => preview && apply(preview), cancel: () => setPreview(undefined),
-    add, archive, update, download, importFile, save: () => save(state.doc),
+    add, archive, update, download, importFile, save: () => save(state),
+    recover: recovery === null ? undefined : () => downloadFile(recovery, "Recovered project"),
+    saveSketch: (sketch: Sketch, label: string, fit = false) =>
+      transact(() => commit(state.doc, label, putSketch(project, sketch)), { fit }),
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),

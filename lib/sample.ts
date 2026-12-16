@@ -1,7 +1,10 @@
-import { box, commit, current, cylinder, zero, type Document, type Material, type Part, type Shape, type Vector } from "./model";
+import { addBody, box, commit, current, cylinder, zero, type Document, type Material, type Part, type Shape, type Vector } from "./model";
+import { sourceFeatures } from "./features";
 
 export function blank(name = "Untitled design"): Document {
-  return { format: "luban/1", revisions: [{ label: "New project", project: { name, parts: [] } }], index: 0 };
+  const sources = { name, parts: [], sketches: [] };
+  const project = { ...sources, features: sourceFeatures(sources) };
+  return { format: "luban/2", projectId: crypto.randomUUID(), revisions: [{ label: "New project", project }], index: 0 };
 }
 
 // The starter is built from exactly the same editable recipes as user geometry.
@@ -13,7 +16,7 @@ export function sample(): Document {
     parts.push({ id, name, group, shape, position, rotation, material, visible: true });
   function stage(label: string) {
     const project = current(doc);
-    doc = commit(doc, label, { ...project, parts: [...project.parts, ...parts] });
+    doc = commit(doc, label, parts.reduce(addBody, project));
     parts = [];
   }
   add("base", "Lower housing", box(164, 106, 34, 7, 0, { rim: 10, floor: 4 }), [0, 0, 21], "Graphite");

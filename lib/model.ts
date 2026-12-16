@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { featureSchema, sourceFeatures, validateFeatures } from "./features";
+import { identifier, sketchSchema, type Sketch } from "./sketch";
 
 export const finishes = {
   Aluminum: "#c4cad1",
@@ -15,7 +17,7 @@ const length = z.number().min(0.1).max(10000);
 const offset = z.number().min(-50000).max(50000);
 const angle = z.number().min(-360).max(360);
 const name = z.string().trim().min(1).max(64);
-const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+const id = identifier;
 
 export const shapeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -53,30 +55,56 @@ export const partSchema = z.strictObject({
   rotation: z.tuple([angle, angle, angle]),
 });
 export type Part = z.infer<typeof partSchema>;
-export const projectSchema = z.strictObject({
+const legacyProject = z.strictObject({
   name,
   parts: z.array(partSchema).max(80).refine(
     parts => new Set(parts.map(p => p.id)).size === parts.length, "Duplicate component ID.",
   ),
 });
+export const projectSchema = legacyProject.extend({
+  sketches: z.array(sketchSchema).max(32).refine(
+    items => new Set(items.map(s => s.id)).size === items.length, "Duplicate sketch ID."),
+  features: z.array(featureSchema).max(115),
+}).superRefine((project, ctx) => {
+  try { validateFeatures(project); }
+  catch (err) { ctx.addIssue({ code: "custom", message: message(err) }); }
+});
 export type Project = z.infer<typeof projectSchema>;
 export const historyLimit = 32;
+const legacySchema = z.strictObject({
+  format: z.literal("luban/1"), index: z.int().nonnegative(),
+  revisions: z.array(z.strictObject({ label: name, project: legacyProject })).min(1).max(historyLimit),
+});
 const revision = z.strictObject({ label: name, project: projectSchema });
 const documentSchema = z.strictObject({
-  format: z.literal("luban/1"),
+  format: z.literal("luban/2"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
 }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
 export type Document = z.infer<typeof documentSchema>;
-export const maxBytes = 2_000_000;
-export const storageKey = "luban:document:1";
+export const maxBytes = 6_000_000;
+export const legacyKey = "luban:document:1";
+export const storageKey = "luban:document:2";
+export function migrate(input: unknown): Document {
+  const old = legacySchema.parse(input);
+  return documentSchema.parse({
+    format: "luban/2", projectId: crypto.randomUUID(), index: old.index,
+    revisions: old.revisions.map(({ label, project }) => ({
+      label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
+    })),
+  });
+}
 export function decode(text: string): Document {
-  if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 2 MB.");
-  return documentSchema.parse(JSON.parse(text));
+  if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
+  const data = JSON.parse(text);
+  if (data?.format === "luban/1") return migrate(data);
+  if (data?.format !== "luban/2") throw Error("Unsupported project version. Open a luban/1 or luban/2 document.");
+  return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
   const text = JSON.stringify(documentSchema.parse(doc));
-  if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 2 MB.");
+  if (new TextEncoder().encode(text).length > maxBytes)
+    throw Error("Project history exceeds 6 MB. Download a backup before reducing the design.");
   return text;
 }
 export function current(doc: Document) {
@@ -85,7 +113,25 @@ export function current(doc: Document) {
 export function commit(doc: Document, label: string, project: Project): Document {
   const next = revision.parse({ label, project });
   const revisions = [...doc.revisions.slice(0, doc.index + 1), next].slice(-historyLimit);
-  return { format: "luban/1", revisions, index: revisions.length - 1 };
+  return { format: doc.format, projectId: doc.projectId, revisions, index: revisions.length - 1 };
+}
+export function addBody(project: Project, part: Part): Project {
+  return { ...project, parts: [...project.parts, part],
+    features: [...project.features, { kind: "body", target: part.id, inputs: [] }] };
+}
+export function putSketch(project: Project, sketch: Sketch): Project {
+  const existing = project.sketches.some(s => s.id === sketch.id);
+  return projectSchema.parse({
+    ...project,
+    sketches: existing ? project.sketches.map(s => s.id === sketch.id ? sketch : s) : [...project.sketches, sketch],
+    features: existing ? project.features : [...project.features,
+      { kind: "sketch", target: sketch.id, inputs: [`plane:${sketch.plane}`] }],
+  });
+}
+// Numeric recipe fields are parameters, not a second set of copied values.
+export function bodyParameters(part: Part) {
+  return Object.entries(part.shape).flatMap(([key, value]) => typeof value === "number"
+    ? [{ id: `body:${part.id}/${key}`, key, value, unit: key === "slots" ? "count" : "mm" }] : []);
 }
 export function jump(doc: Document, index: number): Document {
   if (!Number.isInteger(index) || index < 0 || index >= doc.revisions.length) return doc;

@@ -1,7 +1,13 @@
 import type { Solid } from "./kernel";
-import type { Project, Shape } from "./model";
+import { current, encode, type Document, type Project, type Shape } from "./model";
+import { orderFeatures } from "./features";
 
 export type SceneData = Map<string, Solid>;
+export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
+  const text = encode(doc);
+  const scene = await engine.build(current(doc));
+  return { doc, scene, text };
+}
 
 // One transaction in flight. The editor keeps the previous scene until every
 // missing recipe has been successfully evaluated by the same worker.
@@ -40,7 +46,10 @@ export class Geometry {
   async build(project: Project): Promise<SceneData> {
     if (this.cancel) throw Error("An operation is still running.");
     const missing = new Map<string, Shape>();
-    const entries = project.parts.map(p => {
+    const bodies = new Map(project.parts.map(p => [p.id, p]));
+    const entries = orderFeatures(project.features).filter(f => f.kind === "body").map(f => {
+      const p = bodies.get(f.target);
+      if (!p) throw Error(`Missing body: ${f.target}`);
       const key = JSON.stringify(p.shape);
       if (!this.cache.has(key)) missing.set(key, p.shape);
       return { id: p.id, key };

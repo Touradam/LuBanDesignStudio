@@ -4,7 +4,7 @@ import {
   Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
   Scan, Settings2, X, type LucideIcon,
 } from "lucide-react";
-import { current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
+import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 
@@ -137,16 +137,15 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
     </div>
     <div className="section">
       <h3><Ruler />Dimensions</h3>
-      {Object.entries(p.shape).map(([key, value]) => {
-        if (typeof value !== "number") return null;
+      {bodyParameters(p).map(({ key, value, unit }) => {
         if (p.shape.kind === "Box") {
           if (p.shape.rim && key === "slots") return null;
           if (!p.shape.rim && key === "floor") return null;
           if (p.shape.slots && key === "rim") return null;
         }
         const title = key === "slots" ? "Vent slots" : key[0].toUpperCase() + key.slice(1);
-        const factor = key === "slots" ? 1 : e.factor;
-        return <NumberField label={title} key={key} value={value / factor} unit={key === "slots" ? "" : e.units}
+        const factor = unit === "count" ? 1 : e.factor;
+        return <NumberField label={title} key={key} value={value / factor} unit={unit === "count" ? "" : e.units}
           save={n => void e.update({ ...p, shape: { ...p.shape, [key]: n * factor } as Shape }, `Edit ${key}`)} />;
       })}
       {p.shape.kind === "Box" && !p.shape.slots && <p className="hint mt-2">
