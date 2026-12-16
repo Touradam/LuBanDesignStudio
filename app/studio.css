@@ -138,6 +138,13 @@ dialog .section { line-height: 1.7; }
   aside { position: absolute; inset-block: 0; box-shadow: 0 8px 26px #1d283c16; }
   .right { right: 0; }
   .status { display: none; }
+  .steps { scrollbar-width: none; }
+}
+@media (max-height: 680px) {
+  .tools { bottom: 15px; }
+  .view-caption { display: none; }
+  .compass { width: 73px; top: 42px; }
+  .view-tools { top: 54%; }
 }
 @media (max-width: 760px) {
   header { height: 55px; padding: 0 8px; gap: 2px; }

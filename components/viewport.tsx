@@ -98,10 +98,13 @@ function Rig({ view, parts, orient }: { view: string; parts: Part[]; orient: (q:
   const flat = !["Perspective", "Isometric"].includes(view);
   useLayoutEffect(() => {
     const direction = new T.Vector3(...directions[view]).normalize();
-    const ratio = Math.max(1, size.height / size.width);
+    const available = Math.min(size.width, size.height < 600 ? size.height * 0.9 : size.height);
+    const ratio = size.height / available;
     camera.position.copy(center).addScaledVector(direction, span * 2.08 * ratio);
     if (camera instanceof T.OrthographicCamera)
-      applyProps(camera, { zoom: Math.min(size.width, size.height) / (span * 1.25) });
+      applyProps(camera, { zoom: available / (span * 1.25) });
+    // Keep the lower silhouette clear of the floating toolbar on short screens.
+    camera.setViewOffset(size.width, size.height, 0, 31, size.width, size.height);
     camera.lookAt(center);
     camera.updateProjectionMatrix();
     orient(camera.quaternion.clone());
