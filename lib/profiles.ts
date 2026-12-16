@@ -74,8 +74,8 @@ export type ProfileReport = {
   closed: string[][]; open: string[][]; invalid: string[][]; issues: string[];
 };
 
-// Count independent boundaries, not material regions. Nesting/hole assignment
-// belongs to the future face builder. Reject any branching or interior contact.
+// Boundary diagnostics also work on incomplete drafts. Only the region
+// builder assigns nesting and holes after this check succeeds.
 export function profiles(entities: Entity[]): ProfileReport {
   const report: ProfileReport = { closed: [], open: [], invalid: [], issues: [] };
   const edges = entities.filter((e): e is Edge => !e.construction && e.kind !== "point");
