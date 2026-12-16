@@ -1,0 +1,173 @@
+"use client";
+
+import { Component, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { applyProps, Canvas, useThree } from "@react-three/fiber";
+import { Grid, OrbitControls, Outlines, TransformControls } from "@react-three/drei";
+import * as T from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { dimensions, finishes, type Part, type Vector } from "../lib/model";
+import type { Solid } from "../lib/kernel";
+import type { Editor } from "./use-editor";
+
+const directions: Record<string, Vector> = {
+  Perspective: [0.68, -1, 0.78], Isometric: [1, -1, 1],
+  Front: [0, -1, 0], Back: [0, 1, 0], Left: [-1, 0, 0], Right: [1, 0, 0],
+  Top: [0, 0, 1], Bottom: [0, 0, -1],
+};
+export const views = Object.keys(directions);
+const radians = (v: Vector) => v.map(T.MathUtils.degToRad) as Vector;
+const tuple = (v: number[]) => v.map(n => +n.toFixed(6)) as Vector;
+
+function bounds(parts: Part[]) {
+  const box = new T.Box3();
+  for (const part of parts) {
+    const half = new T.Vector3(...dimensions(part.shape)).multiplyScalar(0.5);
+    const matrix = new T.Matrix4().makeRotationFromEuler(new T.Euler(...radians(part.rotation)));
+    matrix.setPosition(...part.position);
+    box.union(new T.Box3(half.clone().negate(), half).applyMatrix4(matrix));
+  }
+  const size = box.getSize(new T.Vector3());
+  return { center: box.getCenter(new T.Vector3()), span: size.length() || 160 };
+}
+
+function StudioLight() {
+  const { scene, gl, invalidate } = useThree();
+  useLayoutEffect(() => {
+    const generator = new T.PMREMGenerator(gl);
+    const room = new RoomEnvironment();
+    const target = generator.fromScene(room, 0.04);
+    applyProps(scene, { environment: target.texture, environmentIntensity: 0.65 });
+    invalidate();
+    return () => {
+      applyProps(scene, { environment: null });
+      target.dispose();
+      generator.dispose();
+      room.dispose();
+    };
+  }, [scene, gl, invalidate]);
+  return <>
+    <hemisphereLight args={["#ffffff", "#c5d1e2", 0.68]} />
+    <directionalLight position={[-90, -120, 240]} intensity={1.65} castShadow
+      shadow-mapSize={[2048, 2048]} shadow-bias={-0.00035} shadow-normalBias={0.18}
+      shadow-camera-left={-175} shadow-camera-right={175} shadow-camera-top={175} shadow-camera-bottom={-175} />
+    <directionalLight position={[100, 90, 80]} intensity={0.55} />
+  </>;
+}
+
+function Body({ part, solid, editor }: { part: Part; solid: Solid; editor: Editor }) {
+  const [hover, setHover] = useState(false);
+  const mesh = useRef<T.Mesh>(null!);
+  const selected = editor.part?.id === part.id;
+  const geometry = useMemo(() => {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute("position", new T.BufferAttribute(solid.positions, 3));
+    geo.setAttribute("normal", new T.BufferAttribute(solid.normals, 3));
+    geo.setIndex(new T.BufferAttribute(solid.indices, 1));
+    return geo;
+  }, [solid]);
+  useLayoutEffect(() => () => geometry.dispose(), [geometry]);
+  const metallic = ["Aluminum", "Copper", "Titanium"].includes(part.material);
+  function finish() {
+    const node = mesh.current;
+    const position = tuple(node.position.toArray());
+    const rotation = tuple([node.rotation.x, node.rotation.y, node.rotation.z].map(T.MathUtils.radToDeg));
+    node.position.set(...part.position);
+    node.rotation.set(...radians(part.rotation));
+    if (position.some((n, i) => n !== part.position[i]) || rotation.some((n, i) => n !== part.rotation[i]))
+      void editor.update({ ...part, position, rotation }, editor.tool === "rotate" ? "Rotate" : "Move");
+  }
+  return <>
+    <mesh ref={mesh} position={part.position} rotation={radians(part.rotation)} geometry={geometry}
+      castShadow receiveShadow onPointerOver={e => { e.stopPropagation(); setHover(true); }}
+      onPointerOut={() => setHover(false)}
+      onClick={e => { e.stopPropagation(); if (e.delta < 4) editor.select(part.id); }}>
+      <meshStandardMaterial color={finishes[part.material]} metalness={metallic ? 0.57 : 0.13}
+        roughness={metallic ? 0.39 : 0.54} emissive={hover ? "#171006" : "#000000"} />
+      {(selected || hover) && <Outlines thickness={selected ? 2 : 1.3} color={selected ? "#ff671d" : "#788596"} />}
+    </mesh>
+    {selected && editor.tool !== "select" && !editor.preview &&
+      <TransformControls object={mesh} mode={editor.tool} size={0.82} onMouseUp={finish}
+        translationSnap={editor.snap ? 1 : null} rotationSnap={editor.snap ? Math.PI / 12 : null} />}
+  </>;
+}
+
+// Mounted on explicit framing only. Editing a dimension should never reset the orbit.
+function Rig({ view, parts, orient }: { view: string; parts: Part[]; orient: (q: T.Quaternion) => void }) {
+  const [{ center, span }] = useState(() => bounds(parts));
+  const { camera, size, invalidate } = useThree();
+  const flat = !["Perspective", "Isometric"].includes(view);
+  useLayoutEffect(() => {
+    const direction = new T.Vector3(...directions[view]).normalize();
+    const ratio = Math.max(1, size.height / size.width);
+    camera.position.copy(center).addScaledVector(direction, span * 2.08 * ratio);
+    if (camera instanceof T.OrthographicCamera)
+      applyProps(camera, { zoom: Math.min(size.width, size.height) / (span * 1.25) });
+    camera.lookAt(center);
+    camera.updateProjectionMatrix();
+    orient(camera.quaternion.clone());
+    invalidate();
+  }, [camera, center, span, view, size.width, size.height, orient, invalidate]);
+  return <OrbitControls makeDefault target={center} enableDamping={false} enableRotate={!flat}
+    minDistance={span * 0.04} maxDistance={span * 50} zoomToCursor
+    mouseButtons={{ LEFT: flat ? T.MOUSE.PAN : T.MOUSE.ROTATE, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.PAN }}
+    onChange={() => orient(camera.quaternion.clone())} />;
+}
+
+function Compass({ rotation, choose }: { rotation: T.Quaternion; choose: (view: string) => void }) {
+  const inverse = rotation.clone().invert();
+  const vector = (v: Vector) => new T.Vector3(...v).applyQuaternion(inverse);
+  return <svg viewBox="-55 -55 110 110" className="compass" aria-label="View cube">
+    {views.slice(2).map(face => {
+      const n = vector(directions[face]);
+      if (n.z < 0.015) return null;
+      const up = face === "Top" ? vector([0, 1, 0]) : face === "Bottom" ? vector([0, -1, 0]) : vector([0, 0, 1]);
+      const right = up.clone().cross(n);
+      return <g key={face} onClick={() => choose(face)}
+        transform={`matrix(${right.x} ${-right.y} ${-up.x} ${up.y} ${n.x * 27} ${-n.y * 27})`}>
+        <rect x="-27" y="-27" width="54" height="54" fill={face === "Top" ? "#fff" : face === "Right" ? "#d6dce3" : "#edf0f4"}
+          stroke="#8b97a5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        <text textAnchor="middle" y="3" fontSize="10" fontWeight="600" fill="#485363">{face.toUpperCase()}</text>
+      </g>;
+    })}
+  </svg>;
+}
+
+class GraphicsBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <p className="canvas-error">Viewport unavailable. Check WebGL 2 and hardware acceleration, then reload. Your project can still be downloaded.</p> : this.props.children;
+  }
+}
+
+type Props = { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean };
+export default function Viewport({ editor, view, choose, grid, axes }: Props) {
+  const [rotation, orient] = useState(() => new T.Quaternion());
+  const parts = editor.project.parts.filter(p => p.visible && (!editor.isolated || editor.part?.id === p.id));
+  const up: Vector = view === "Top" ? [0, 1, 0] : view === "Bottom" ? [0, -1, 0] : [0, 0, 1];
+  const gridRotation: Vector = ["Left", "Right"].includes(view) ? [0, 0, Math.PI / 2]
+    : ["Front", "Back"].includes(view) ? [0, 0, 0] : [Math.PI / 2, 0, 0];
+  return <GraphicsBoundary>
+    <Canvas key={view} orthographic={view !== "Perspective"} shadows="percentage" frameloop="demand" dpr={[1, 2]}
+      camera={{ up, fov: 35, near: 0.01, far: 1000000, position: [140, -200, 160] }}
+      gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
+      onPointerMissed={() => editor.select("")}>
+      <Rig key={editor.frame} view={view} parts={parts} orient={orient} />
+      <StudioLight />
+      {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
+        cellColor="#bcc5ce" sectionColor="#abb7c3" cellThickness={0.55} sectionThickness={0.85}
+        fadeDistance={650} fadeStrength={1.4} side={T.DoubleSide} />}
+      {axes && <axesHelper args={[115]} />}
+      {["Perspective", "Isometric"].includes(view) &&
+        <mesh receiveShadow position={[0, 0, -0.12]} raycast={() => null}>
+          <planeGeometry args={[600, 600]} />
+          <shadowMaterial transparent opacity={0.18} depthWrite={false} />
+        </mesh>}
+      {parts.map(p => {
+        const solid = editor.scene.get(p.id);
+        return solid && <Body key={p.id} part={p} solid={solid} editor={editor} />;
+      })}
+    </Canvas>
+    <Compass rotation={rotation} choose={choose} />
+  </GraphicsBoundary>;
+}

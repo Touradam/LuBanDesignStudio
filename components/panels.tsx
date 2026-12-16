@@ -1,0 +1,207 @@
+import { useState, type FormEvent } from "react";
+import {
+  Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
+  Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
+  Scan, Settings2, X, type LucideIcon,
+} from "lucide-react";
+import { current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
+import type { Editor } from "./use-editor";
+import { Button } from "./ui/button";
+
+export const icons = { Box, Cylinder, Sphere: CircleDot };
+export function IconButton({ icon: Icon, title, click, active, disabled }: {
+  icon: LucideIcon; title: string; click: () => void; active?: boolean; disabled?: boolean;
+}) {
+  return <Button title={title} aria-label={title} variant={active ? "active" : "ghost"} size="icon"
+    onClick={click} disabled={disabled}><Icon size={17} /></Button>;
+}
+
+export function TextField({ value, label, save }: { value: string; label: string; save: (value: string) => void }) {
+  function commit(input: HTMLInputElement) {
+    const name = input.value.trim();
+    input.value = value;
+    if (name && name !== value) save(name);
+  }
+  return <input key={value} aria-label={label} title={`Rename ${label}`} defaultValue={value} maxLength={64}
+    className="text-edit" onFocus={e => e.target.select()} onBlur={e => commit(e.currentTarget)} onKeyDown={e => {
+      if (e.key === "Enter") commit(e.currentTarget);
+      if (e.key === "Escape") e.currentTarget.value = value;
+      if (["Escape", "Enter"].includes(e.key)) e.currentTarget.blur();
+    }} />;
+}
+
+function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string; parts: Part[] }) {
+  const [expanded, expand] = useState(group === "Housing" || group === "Bodies");
+  const visible = parts.some(p => p.visible);
+  const FolderIcon = expanded ? FolderOpen : Folder;
+  function toggle() {
+    void e.edit({ ...e.project, parts: e.project.parts.map(p =>
+      p.group === group ? { ...p, visible: !visible } : p) }, `${visible ? "Hide" : "Show"} group`);
+  }
+  return <>
+    <div className="tree-row group-row">
+      <button onClick={() => expand(!expanded)} aria-expanded={expanded}>
+        {expanded ? <ChevronDown /> : <ChevronRight />}<FolderIcon /><span>{group}</span><small>{parts.length}</small>
+      </button>
+      <IconButton icon={visible ? Eye : EyeOff} title={`Toggle ${group}`} click={toggle} />
+    </div>
+    {expanded && parts.map(p => {
+      const Icon = icons[p.shape.kind];
+      return <div key={p.id} className={`tree-row child ${p.id === e.part?.id ? "picked" : ""} ${p.visible ? "" : "hidden-body"}`}>
+        <button onClick={() => e.select(p.id)} title={p.name}><Icon /><span>{p.name}</span></button>
+        <IconButton icon={p.visible ? Eye : EyeOff} title={`${p.visible ? "Hide" : "Show"} ${p.name}`}
+          click={() => void e.update({ ...p, visible: !p.visible }, p.visible ? "Hide body" : "Show body")} />
+      </div>;
+    })}
+  </>;
+}
+
+export function Explorer({ editor: e, close }: { editor: Editor; close: () => void }) {
+  const [expanded, expand] = useState(true);
+  const groups = [...new Set(e.project.parts.map(p => p.group))];
+  return <>
+    <div className="panel-head"><span>Design explorer</span><IconButton title="Collapse explorer" icon={X} click={close} /></div>
+    <div className="panel-scroll tree">
+      <button className="assembly" onClick={() => expand(!expanded)} aria-expanded={expanded}>
+        {expanded ? <ChevronDown /> : <ChevronRight />}<Boxes size={18} /><span>{e.project.name}</span>
+      </button>
+      {expanded && groups.map(group => <PartGroup key={group} editor={e} group={group}
+        parts={e.project.parts.filter(p => p.group === group)} />)}
+      {!groups.length && <p className="hint px-3">Choose a solid from the toolbar to start your assembly.</p>}
+      {e.isolated && <Button className="mt-3 w-full" variant="outline" onClick={() => e.isolate(false)}>Exit isolation</Button>}
+    </div>
+    <div className="panel-foot"><Layers3 size={15} />{e.project.parts.length} bodies
+      <span className="ml-auto">{e.project.parts.filter(p => p.visible).length} visible</span></div>
+  </>;
+}
+
+function NumberField({ label, value, unit, save, axis }: {
+  label: string; value: number; unit: string; save: (n: number) => void; axis?: string;
+}) {
+  const display = String(+value.toFixed(6));
+  function commit(input: HTMLInputElement) {
+    const n = input.valueAsNumber;
+    input.value = display;
+    if (Number.isFinite(n) && n !== Number(display)) save(n);
+  }
+  return <label className={`number-field ${axis ? "axis-field" : ""}`}>
+    <span data-axis={axis}>{axis || label}</span>
+    <span className="numeric">
+      <input key={display} type="number" step="any" defaultValue={display} aria-label={label}
+        onFocus={ev => ev.target.select()} onBlur={ev => commit(ev.currentTarget)} onKeyDown={ev => {
+          if (ev.key === "Enter") commit(ev.currentTarget);
+          if (ev.key === "Escape") ev.currentTarget.value = display;
+          if (["Escape", "Enter"].includes(ev.key)) ev.currentTarget.blur();
+        }} /><small>{unit}</small>
+    </span>
+  </label>;
+}
+
+function Placement({ editor: e, part, field }: { editor: Editor; part: Part; field: "position" | "rotation" }) {
+  const rotating = field === "rotation";
+  const factor = rotating ? 1 : e.factor;
+  return <div className="section">
+    <h3>{rotating ? <Rotate3D /> : <Move3D />}{rotating ? "Rotation" : "Position"}<small>{rotating ? "deg" : e.units}</small></h3>
+    <div className="axis-row">{["X", "Y", "Z"].map((axis, i) =>
+      <NumberField key={axis} axis={axis} label={`${field} ${axis}`} unit="" value={part[field][i] / factor} save={value => {
+        const next: Vector = [...part[field]];
+        next[i] = value * factor;
+        void e.update({ ...part, [field]: next }, rotating ? "Rotate" : "Move");
+      }} />)}</div>
+  </div>;
+}
+
+function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
+  const Icon = icons[p.shape.kind];
+  const volume = e.scene.get(p.id)?.volume;
+  const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
+  return <>
+    <div className="section">
+      <div className="selected-name"><i><Icon size={19} /></i><div>
+        <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, "Rename body")} />
+        <small>{p.shape.kind} · Solid body</small>
+      </div></div>
+      <div className="flex items-center gap-1 mt-3">
+        <select aria-label="Change group" className="control min-w-0 flex-1" value={p.group}
+          onChange={ev => void e.update({ ...p, group: ev.target.value }, "Change group")}>
+          {groupOptions.map(g => <option key={g}>{g}</option>)}
+        </select>
+        <IconButton icon={Plus} title="New group for this body" click={() => {
+          const group = prompt("Group name")?.trim();
+          if (group) void e.update({ ...p, group }, "New group");
+        }} />
+        <IconButton icon={Focus} title="Isolate body" active={e.isolated} disabled={!p.visible} click={() => e.isolate(!e.isolated)} />
+        <IconButton icon={Copy} title="Duplicate (Ctrl+D)" click={() => void e.add(p.shape.kind, p)} />
+        <IconButton icon={Archive} title="Archive body" disabled={p.group === "Archive"} click={() => void e.archive(p)} />
+      </div>
+    </div>
+    <div className="section">
+      <h3><Ruler />Dimensions</h3>
+      {Object.entries(p.shape).map(([key, value]) => {
+        if (typeof value !== "number") return null;
+        const title = key === "slots" ? "Vent slots" : key[0].toUpperCase() + key.slice(1);
+        const factor = key === "slots" ? 1 : e.factor;
+        return <NumberField label={title} key={key} value={value / factor} unit={key === "slots" ? "" : e.units}
+          save={n => void e.update({ ...p, shape: { ...p.shape, [key]: n * factor } as Shape }, `Edit ${key}`)} />;
+      })}
+    </div>
+    <Placement editor={e} part={p} field="position" />
+    <Placement editor={e} part={p} field="rotation" />
+    <div className="section">
+      <h3><Layers3 />Material</h3>
+      <div className="material control"><i style={{ background: finishes[p.material] }} />
+        <select aria-label="Material" value={p.material}
+          onChange={ev => void e.update({ ...p, material: ev.target.value as Material }, "Material")}>
+          {Object.keys(finishes).map(m => <option key={m}>{m}</option>)}
+        </select>
+      </div>
+    </div>
+    <div className="section"><h3><Scan />Solid properties</h3>
+      <div className="flex justify-between">Volume <strong>{volume ? (volume / e.factor ** 3).toLocaleString("en", { maximumSignificantDigits: 8 }) : "N/A"} {e.units}³</strong></div>
+    </div>
+  </>;
+}
+
+function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
+  const [text, setText] = useState("");
+  const examples = ["Make it 20% smaller", "Use ABS", "Use Aluminum"];
+  if (part.shape.kind === "Box") examples.push("Set 6 slots", "Fillet 2 mm");
+  if (part.shape.kind === "Cylinder") examples.push("Bore 4 mm");
+  function submit(ev: FormEvent) { ev.preventDefault(); void e.propose(text); }
+  return <div className="section commands">
+    <h3><Crosshair />{part.name}</h3>
+    <p className="hint">Local shortcuts, no AI connection. Edit the examples to preview a change to this body only. Check fit with adjacent parts.</p>
+    {e.preview ? <>
+      <h3>Preview</h3>
+      <p>{e.preview.doc.revisions[e.preview.doc.index].label}</p>
+      {[current(e.doc).parts.find(p => p.id === part.id)!, part].map((p, i) =>
+        <p key={i} className="hint">{i ? "After" : "Before"}: {dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm · {p.material}
+          {p.shape.kind === "Box" && ` · ${p.shape.slots} slots · R${+p.shape.fillet.toFixed(4)} mm`}
+          {p.shape.kind === "Cylinder" && ` · Bore Ø${+p.shape.bore.toFixed(4)} mm`}</p>)}
+      <div className="flex gap-2"><Button variant="default" onClick={e.approve}><Check size={16} />Apply</Button>
+        <Button variant="outline" onClick={e.cancel}>Cancel</Button></div>
+    </> : <>
+      <form onSubmit={submit}>
+        <input className="control w-full" placeholder="Make it 20% smaller" value={text} aria-label="Local command"
+          maxLength={64} onChange={ev => setText(ev.target.value)} />
+        <Button className="w-full mt-2" type="submit" variant="default" disabled={!text.trim()}>Preview change</Button>
+      </form>
+      {examples.map(t => <Button key={t} variant="outline" size="sm" onClick={() => setText(t)}>{t}</Button>)}
+    </>}
+  </div>;
+}
+
+export function Inspector({ editor: e, close }: { editor: Editor; close: () => void }) {
+  const [commands, toggle] = useState(false);
+  return <>
+    <div className="panel-head tabs">
+      <button disabled={!!e.preview} data-active={!commands} onClick={() => toggle(false)}><Settings2 />Properties</button>
+      <button data-active={commands} onClick={() => toggle(true)}><Command />Commands</button>
+      <IconButton title="Collapse inspector" icon={X} click={close} />
+    </div>
+    <div className="panel-scroll" key={e.part?.id}>
+      {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} />}
+    </div>
+  </>;
+}

@@ -1,0 +1,219 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState } from "react";
+import {
+  Axis3D, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
+  FolderOpen, Grid2X2, History, House, Layers, LoaderCircle, Magnet, Maximize, MousePointer2,
+  Move3D, PanelLeft, PanelRight, Redo2, Rotate3D, Save, Undo2, X,
+} from "lucide-react";
+import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
+import { Button } from "../components/ui/button";
+import { useEditor, type Editor, type Tool } from "../components/use-editor";
+import { primitives, type Shape } from "../lib/model";
+
+const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
+const tools = [
+  ["select", "Select", MousePointer2, "V"], ["translate", "Move", Move3D, "M"], ["rotate", "Rotate", Rotate3D, "R"],
+] as const;
+const views = ["Perspective", "Isometric", "Front", "Back", "Left", "Right", "Top", "Bottom"];
+
+function Logo() {
+  return <div className="brand">
+    <svg width="31" height="34" viewBox="0 0 32 36" fill="currentColor" aria-hidden>
+      <path d="M16 0 31 8.6v6.9L16 7 7 12.2v10.4l9 5.2 9-5.2v-3.4l6 3.4V26L16 35 1 26V8.6z" />
+      <path d="m10 14 6-3.5 15 8.6v1L25 17l-9-5v6.8l5.8 3.3L16 25.4l-6-3.5z" />
+    </svg>
+    <strong>Lu Ban</strong>
+  </div>;
+}
+
+function Timeline({ editor: e }: { editor: Editor }) {
+  const [collapsed, collapse] = useState(false);
+  const active = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [e.doc, collapsed]);
+  return <footer className={collapsed ? "collapsed" : ""}>
+    <button className="timeline-title" onClick={() => collapse(!collapsed)} title="Toggle history">
+      <History size={17} />Design history <ChevronDown size={14} /></button>
+    {!collapsed && <div className="steps">
+      {e.doc.revisions.map((r, i) => {
+        const selected = e.doc.index === i;
+        const Icon = i === 0 ? FilePlus2 : r.label === "Move" ? Move3D : r.label === "Rotate" ? Rotate3D : Box;
+        return <div className="step" key={i}>
+          {i !== 0 && <ChevronRight size={13} />}
+          <button ref={selected ? active : null} aria-current={selected} title={`Restore ${r.label}`}
+            disabled={!!e.preview || e.busy} data-future={i > e.doc.index} onClick={() => void e.go(i)}>
+            <Icon size={16} />{r.label}
+          </button>
+        </div>;
+      })}
+    </div>}
+    <span className="counter">{e.doc.index + 1} / {e.doc.revisions.length}</span>
+  </footer>;
+}
+
+export default function Studio() {
+  const e = useEditor();
+  const [view, setView] = useState("Perspective");
+  const [grid, setGrid] = useState(true);
+  const [axes, setAxes] = useState(false);
+  const [left, setLeft] = useState(true);
+  const [right, setRight] = useState(true);
+  const [drag, setDrag] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const upload = useRef<HTMLInputElement>(null);
+  const help = useRef<HTMLDialogElement>(null);
+  const flat = !["Perspective", "Isometric"].includes(view);
+  const locked = e.busy || !!e.preview;
+  useEffect(() => {
+    const media = matchMedia("(max-width: 1000px)");
+    function resize() { setLeft(!media.matches); setRight(!media.matches); }
+    resize();
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+  function panel(side: "left" | "right") {
+    if (side === "left") setLeft(!left);
+    else setRight(!right);
+    if (window.innerWidth <= 1000) {
+      if (side === "left") setRight(false);
+      else setLeft(false);
+    }
+  }
+  function choose(view: string) { setView(view); e.fit(); }
+  function tool(mode: Tool) {
+    if (mode === "select" || e.part?.visible) e.setTool(mode);
+    else e.setError("Select a visible body first.");
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      const key = event.key.toLowerCase();
+      if (key === "escape") {
+        setMenu(false); e.setError("");
+        if (e.preview) e.cancel();
+        else if (e.tool !== "select") e.setTool("select");
+        else e.select("");
+        return;
+      }
+      if (locked) return;
+      if (event.metaKey || event.ctrlKey) {
+        if (!["z", "y", "s", "d"].includes(key)) return;
+        event.preventDefault();
+        if (key === "s") e.save();
+        else if (key === "d") { if (e.part) void e.add(e.part.shape.kind, e.part); }
+        else void e.go(e.doc.index + (key === "y" || event.shiftKey ? 1 : -1));
+      } else if (key === "f") e.fit();
+      else if (key === "g") setGrid(v => !v);
+      else if (key === "delete" && e.part) void e.archive(e.part);
+      else {
+        const match = tools.find(t => t[3].toLowerCase() === key);
+        if (match && (match[0] === "select" || e.part?.visible)) e.setTool(match[0]);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [e, locked]);
+
+  return <main onDragOver={event => { event.preventDefault(); if (!locked) setDrag(true); }}
+    onDrop={event => {
+      event.preventDefault(); setDrag(false);
+      const file = event.dataTransfer.files[0];
+      if (file && !locked) void e.importFile(file);
+    }}>
+    <header>
+      <Logo />
+      <div className="divider" />
+      <div className="project-title">
+        <TextField label="project" value={e.project.name} save={name => void e.edit({ ...e.project, name }, "Rename project")} />
+        <Button title="Project menu" size="tiny" onClick={() => setMenu(!menu)}><ChevronDown size={15} /></Button>
+        {menu && <>
+          <div className="dismiss" onClick={() => setMenu(false)} />
+          <div className="menu" onClick={() => setMenu(false)}>
+            <Button disabled={locked} onClick={() => void e.reset(false)}><FilePlus2 />New project</Button>
+            <Button disabled={locked} onClick={() => void e.reset(true)}><Layers />Open sample</Button>
+            <Button disabled={locked} onClick={() => upload.current?.click()}><FolderOpen />Open .luban</Button>
+            <Button disabled={locked} onClick={e.save}><Save />Save locally</Button>
+            <Button onClick={e.download}><Download />Download .luban</Button>
+          </div>
+        </>}
+      </div>
+      <button className="status" onClick={e.save} disabled={locked} title="Save to this browser (Ctrl+S)">
+        {e.saved ? <Check size={14} /> : <Save size={14} />}{e.saved ? "Saved locally" : "Save locally"}
+      </button>
+      <div className="grow" />
+      <IconButton icon={Undo2} title="Undo (Ctrl+Z)" disabled={locked || !e.doc.index} click={() => void e.go(e.doc.index - 1)} />
+      <IconButton icon={Redo2} title="Redo (Ctrl+Y)" disabled={locked || e.doc.index === e.doc.revisions.length - 1}
+        click={() => void e.go(e.doc.index + 1)} />
+      <div className="divider" />
+      <select className="units" aria-label="Display units" value={e.units} onChange={ev => e.setUnits(ev.target.value as "mm" | "in")}>
+        <option>mm</option><option>in</option>
+      </select>
+      <IconButton icon={CircleHelp} title="Studio guide" click={() => help.current?.showModal()} />
+      <input type="file" ref={upload} hidden accept=".luban" onChange={ev => {
+        const file = ev.target.files?.[0];
+        if (file) void e.importFile(file);
+        ev.target.value = "";
+      }} />
+      <Button className="open-btn" variant="outline" onClick={() => upload.current?.click()} title="Open .luban project" disabled={locked}>
+        <FolderOpen size={16} /><span>Open</span></Button>
+      <Button className="download-btn" variant="default" onClick={e.download} title="Download native .luban project" disabled={locked}>
+        <Download size={16} /><span>Download</span></Button>
+    </header>
+    <div className="workspace">
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} /></aside>}
+      <section className="viewport" aria-label="Model viewport">
+        <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} />
+        <div className="rail">
+          {!left && <IconButton icon={PanelLeft} title="Open explorer" click={() => panel("left")} />}
+          <div className="segmented">
+            <button data-active={!flat} onClick={() => choose("Perspective")}>3D</button>
+            <button data-active={flat} onClick={() => choose("Top")}>2D</button>
+          </div>
+          <select aria-label="Camera view" value={view} onChange={ev => choose(ev.target.value)}>
+            {views.map(v => <option key={v}>{v}</option>)}
+          </select>
+        </div>
+        {!right && <div className="right-toggle"><IconButton title="Open inspector" icon={PanelRight} click={() => panel("right")} /></div>}
+        <div className="tools" inert={locked}>
+          {tools.map(([mode, name, Icon, key]) => <button key={name} title={`${name} (${key})`}
+            data-active={e.tool === mode} onClick={() => tool(mode)}><Icon />{name}</button>)}
+          <div className="divider" />
+          {(Object.keys(primitives) as Shape["kind"][]).map(kind => {
+            const Icon = icons[kind];
+            return <button key={kind} title={`Add ${kind}`} onClick={() => void e.add(kind)}><Icon />{kind}</button>;
+          })}
+        </div>
+        <div className="view-tools">
+          <IconButton icon={House} title="Home view" click={() => choose("Perspective")} />
+          <IconButton icon={Maximize} title="Fit assembly (F)" click={e.fit} />
+          <IconButton icon={Grid2X2} title="Toggle 10 mm grid (G)" active={grid} click={() => setGrid(!grid)} />
+          <IconButton icon={Axis3D} title="Toggle axes" active={axes} click={() => setAxes(!axes)} />
+          <IconButton icon={Magnet} title="Snap gizmo to 1 mm / 15°" active={e.snap} click={() => e.setSnap(!e.snap)} />
+        </div>
+        <div className="view-caption"><span />{flat ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom</div>
+        {e.busy && <div className="loading"><LoaderCircle className="animate-spin" size={16} />Building solids</div>}
+        {!e.busy && !e.project.parts.length && <div className="empty"><BoxSelect size={30} />Choose a solid to get started</div>}
+        {e.preview && <div className="preview-bar">Preview only
+          <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
+          <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
+      </section>
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} /></aside>}
+    </div>
+    <Timeline editor={e} />
+    {e.error && <div className="notice" role="alert">{e.error}<IconButton icon={X} title="Dismiss" click={() => e.setError("")} /></div>}
+    {drag && <div className="drop" onDragLeave={() => setDrag(false)}>Drop a .luban project here</div>}
+    <dialog ref={help}>
+      <div className="panel-head">Studio guide<IconButton icon={X} title="Close" click={() => help.current?.close()} /></div>
+      <div className="section space-y-3">
+        <p>Select the top cover and edit Width or Vent slots. Press Enter. Use the history strip to revisit a step. Editing there starts a new branch and discards later steps.</p>
+        <p>Drag to orbit, right-drag to pan and scroll to zoom. In 2D, drag to pan. The grid is 10 mm. The magnet snaps gizmos to 1 mm and 15°.</p>
+        <p>V select · M move · R rotate · F fit · G grid · Ctrl+D duplicate · Delete archive · Ctrl+Z undo · Ctrl+Y redo.</p>
+        <p>One project autosaves in this browser with up to 32 steps. Download a .luban file for backups. Commands are local shortcuts. Materials are visual presets, not engineering specifications.</p>
+        <a href="/kernel-notices.txt" target="_blank" rel="noreferrer" className="underline">Open CASCADE Technology licenses and source</a>
+      </div>
+    </dialog>
+  </main>;
+}
