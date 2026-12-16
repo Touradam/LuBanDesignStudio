@@ -8,6 +8,9 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { dimensions, finishes, type Part, type Vector } from "../lib/model";
 import type { Solid } from "../lib/kernel";
 import type { Editor } from "./use-editor";
+import { WorldSketch } from "./sketch/world";
+import { samples } from "../lib/drawing";
+import { world, type Sketch } from "../lib/sketch";
 
 const directions: Record<string, Vector> = {
   Perspective: [0.68, -1, 0.78], Isometric: [1, -1, 1],
@@ -18,13 +21,17 @@ export const views = Object.keys(directions);
 const radians = (v: Vector) => v.map(T.MathUtils.degToRad) as Vector;
 const tuple = (v: number[]) => v.map(n => +n.toFixed(6)) as Vector;
 
-function bounds(parts: Part[]) {
+function bounds(parts: Part[], sketches: Sketch[]) {
   const box = new T.Box3();
   for (const part of parts) {
     const half = new T.Vector3(...dimensions(part.shape)).multiplyScalar(0.5);
     const matrix = new T.Matrix4().makeRotationFromEuler(new T.Euler(...radians(part.rotation)));
     matrix.setPosition(...part.position);
     box.union(new T.Box3(half.clone().negate(), half).applyMatrix4(matrix));
+  }
+  const point = new T.Vector3();
+  for (const sketch of sketches) for (const entity of sketch.entities) {
+    for (const p of samples(entity)) box.expandByPoint(point.set(...world(sketch.plane, p)));
   }
   const size = box.getSize(new T.Vector3());
   return { center: box.getCenter(new T.Vector3()), span: size.length() || 160 };
@@ -92,8 +99,8 @@ function Body({ part, solid, editor }: { part: Part; solid: Solid; editor: Edito
 }
 
 // Mounted on explicit framing only. Editing a dimension should never reset the orbit.
-function Rig({ view, parts, orient }: { view: string; parts: Part[]; orient: (q: T.Quaternion) => void }) {
-  const [{ center, span }] = useState(() => bounds(parts));
+function Rig({ view, parts, sketches, orient }: { view: string; parts: Part[]; sketches: Sketch[]; orient: (q: T.Quaternion) => void }) {
+  const [{ center, span }] = useState(() => bounds(parts, sketches));
   const { camera, size, invalidate } = useThree();
   const flat = !["Perspective", "Isometric"].includes(view);
   useLayoutEffect(() => {
@@ -135,7 +142,7 @@ function Compass({ rotation, choose }: { rotation: T.Quaternion; choose: (view: 
   </svg>;
 }
 
-class GraphicsBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class GraphicsBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
@@ -147,6 +154,7 @@ type Props = { editor: Editor; view: string; choose: (view: string) => void; gri
 export default function Viewport({ editor, view, choose, grid, axes }: Props) {
   const [rotation, orient] = useState(() => new T.Quaternion());
   const parts = editor.project.parts.filter(p => p.visible && (!editor.isolated || editor.part?.id === p.id));
+  const sketches = editor.isolated ? [] : editor.project.sketches.filter(s => s.visible && !s.archived);
   const up: Vector = view === "Top" ? [0, 1, 0] : view === "Bottom" ? [0, -1, 0] : [0, 0, 1];
   const gridRotation: Vector = ["Left", "Right"].includes(view) ? [0, 0, Math.PI / 2]
     : ["Front", "Back"].includes(view) ? [0, 0, 0] : [Math.PI / 2, 0, 0];
@@ -155,7 +163,7 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
       camera={{ up, fov: 35, near: 0.01, far: 1000000, position: [140, -200, 160] }}
       gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
       onPointerMissed={() => editor.select("")}>
-      <Rig key={editor.frame} view={view} parts={parts} orient={orient} />
+      <Rig key={editor.frame} view={view} parts={parts} sketches={sketches} orient={orient} />
       <StudioLight />
       {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
         cellColor="#bcc5ce" sectionColor="#abb7c3" cellThickness={0.55} sectionThickness={0.85}
@@ -166,6 +174,7 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
           <planeGeometry args={[600, 600]} />
           <shadowMaterial transparent opacity={0.18} depthWrite={false} />
         </mesh>}
+      {sketches.map(s => <WorldSketch key={`sketch:${s.id}`} sketch={s} />)}
       {parts.map(p => {
         const solid = editor.scene.get(p.id);
         return solid && <Body key={p.id} part={p} solid={solid} editor={editor} />;

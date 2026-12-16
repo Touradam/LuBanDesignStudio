@@ -5,14 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
   FolderOpen, Grid2X2, History, House, Layers, LoaderCircle, Magnet, Maximize, MousePointer2,
-  Move3D, PanelLeft, PanelRight, Redo2, Rotate3D, Save, Undo2, X,
+  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, Save, Undo2, X,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { primitives, type Shape } from "../lib/model";
+import { planes, type Sketch } from "../lib/sketch";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
+const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
 const tools = [
   ["select", "Select", MousePointer2, "V"], ["translate", "Move", Move3D, "M"], ["rotate", "Rotate", Rotate3D, "R"],
 ] as const;
@@ -65,8 +67,16 @@ export default function Studio() {
   const [menu, setMenu] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
   const help = useRef<HTMLDialogElement>(null);
+  const picker = useRef<HTMLDialogElement>(null);
+  const [sketch, setSketch] = useState<Sketch>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview;
+  function editSketch(item?: Sketch) {
+    if (locked) return;
+    e.setError("");
+    if (item) setSketch(item);
+    else picker.current?.showModal();
+  }
   useEffect(() => {
     const media = matchMedia("(max-width: 1000px)");
     function resize() { setLeft(!media.matches); setRight(!media.matches); }
@@ -89,7 +99,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (sketch || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -115,8 +125,13 @@ export default function Studio() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [e, locked]);
+  }, [e, locked, sketch]);
 
+  if (sketch) return <SketchStudio editor={e} initial={sketch} close={finished => {
+    setSketch(undefined);
+    if (finished) { setView("Perspective"); if (window.innerWidth <= 1000) setLeft(false); }
+    else e.setError("");
+  }} />;
   return <main onDragOver={event => { event.preventDefault(); if (!locked) setDrag(true); }}
     onDrop={event => {
       event.preventDefault(); setDrag(false);
@@ -164,7 +179,7 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} /></aside>}
       <section className="viewport" aria-label="Model viewport">
         <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} />
         <div className="rail">
@@ -176,6 +191,8 @@ export default function Studio() {
           <select aria-label="Camera view" value={view} onChange={ev => choose(ev.target.value)}>
             {views.map(v => <option key={v}>{v}</option>)}
           </select>
+          <Button size="sm" variant="outline" className="create-sketch" aria-label="Create Sketch"
+            disabled={locked} onClick={() => editSketch()}><PenLine size={15} /><span>Create Sketch</span></Button>
         </div>
         {!right && <div className="right-toggle"><IconButton title="Open inspector" icon={PanelRight} click={() => panel("right")} /></div>}
         <div className="tools" inert={locked}>
@@ -196,7 +213,7 @@ export default function Studio() {
         </div>
         <div className="view-caption"><span />{flat ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom</div>
         {e.busy && <div className="loading"><LoaderCircle className="animate-spin" size={16} />Building solids</div>}
-        {!e.busy && !e.project.parts.length && <div className="empty"><BoxSelect size={30} />Choose a solid to get started</div>}
+        {!e.busy && !e.project.parts.length && !e.project.sketches.length && <div className="empty"><BoxSelect size={30} />Choose a solid or create a sketch</div>}
         {e.preview && <div className="preview-bar">Preview only
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
@@ -208,6 +225,22 @@ export default function Studio() {
       {e.recover && <Button variant="default" onClick={e.recover}>Recover original</Button>}
       <IconButton icon={X} title="Dismiss" click={() => e.setError("")} /></div>}
     {drag && <div className="drop" onDragLeave={() => setDrag(false)}>Drop a .luban project here</div>}
+    <dialog ref={picker} aria-label="Select sketch plane">
+      <div className="panel-head">Create Sketch<IconButton icon={X} title="Cancel" click={() => picker.current?.close()} /></div>
+      <div className="section"><p className="hint">Choose an origin plane. The camera will align to its normal.</p>
+        <div className="plane-options">{planes.map((plane, i) => <button key={plane} onClick={() => {
+          picker.current?.close();
+          editSketch({ id: crypto.randomUUID(), name: `Sketch ${e.project.sketches.length + 1}`,
+            plane, visible: true, archived: false, entities: [] });
+        }}>
+          <svg width="58" height="53" viewBox="0 0 58 53" aria-hidden>
+            <path fill="none" stroke="#adb8c3" d="M29 3 54 15V39L29 51 4 39V15ZM4 15 29 27 54 15M29 27V51" />
+            <path fill="#ffdbc5" stroke="#f46120" d={["M29 3 54 15 29 27 4 15Z", "M4 15 29 27V51L4 39Z", "M29 27 54 15V39L29 51Z"][i]} />
+          </svg>
+          {plane}<small>{["Top", "Front", "Right"][i]}</small>
+        </button>)}</div>
+      </div>
+    </dialog>
     <dialog ref={help}>
       <div className="panel-head">Studio guide<IconButton icon={X} title="Close" click={() => help.current?.close()} /></div>
       <div className="section space-y-3">

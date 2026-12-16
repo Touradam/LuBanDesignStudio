@@ -2,11 +2,12 @@ import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
   Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
-  Scan, Settings2, X, type LucideIcon,
+  ArchiveRestore, PenLine, Scan, Settings2, X, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
+import type { Sketch } from "../lib/sketch";
 
 export const icons = { Box, Cylinder, Sphere: CircleDot };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
@@ -56,7 +57,7 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
   </>;
 }
 
-export function Explorer({ editor: e, close }: { editor: Editor; close: () => void }) {
+export function Explorer({ editor: e, close, editSketch }: { editor: Editor; close: () => void; editSketch: (s?: Sketch) => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -69,13 +70,26 @@ export function Explorer({ editor: e, close }: { editor: Editor; close: () => vo
         parts={e.project.parts.filter(p => p.group === group)} />)}
       {!groups.length && <p className="hint px-3">Choose a solid from the toolbar to start your assembly.</p>}
       {e.isolated && <Button className="mt-3 w-full" variant="outline" onClick={() => e.isolate(false)}>Exit isolation</Button>}
+      <div className="sketch-heading">Sketches
+        <IconButton icon={Plus} title="New sketch" click={() => editSketch()} />
+      </div>
+      {!e.project.sketches.length && <button className="hint px-3" onClick={() => editSketch()}>Create a sketch on a plane</button>}
+      {e.project.sketches.map(s => <div key={s.id} className={`sketch-row ${s.archived ? "archived" : ""}`}>
+        <button disabled={s.archived} aria-label={`Edit ${s.name}`} title={`Edit ${s.name}`} onClick={() => editSketch(s)}>
+          <PenLine size={15} /><span>{s.name}</span><small>{s.archived ? "Archive" : s.plane}</small>
+        </button>
+        {!s.archived && <IconButton icon={s.visible ? Eye : EyeOff} title={`${s.visible ? "Hide" : "Show"} ${s.name}`}
+          click={() => void e.saveSketch({ ...s, visible: !s.visible }, "Sketch visibility")} />}
+        <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
+          click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
+      </div>)}
     </div>
     <div className="panel-foot"><Layers3 size={15} />{e.project.parts.length} bodies
       <span className="ml-auto">{e.project.parts.filter(p => p.visible).length} visible</span></div>
   </>;
 }
 
-function NumberField({ label, value, unit, save, axis }: {
+export function NumberField({ label, value, unit, save, axis }: {
   label: string; value: number; unit: string; save: (n: number) => void; axis?: string;
 }) {
   const display = String(+value.toFixed(6));
