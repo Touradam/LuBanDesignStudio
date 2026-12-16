@@ -139,11 +139,19 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
       <h3><Ruler />Dimensions</h3>
       {Object.entries(p.shape).map(([key, value]) => {
         if (typeof value !== "number") return null;
+        if (p.shape.kind === "Box") {
+          if (p.shape.rim && key === "slots") return null;
+          if (!p.shape.rim && key === "floor") return null;
+          if (p.shape.slots && key === "rim") return null;
+        }
         const title = key === "slots" ? "Vent slots" : key[0].toUpperCase() + key.slice(1);
         const factor = key === "slots" ? 1 : e.factor;
         return <NumberField label={title} key={key} value={value / factor} unit={key === "slots" ? "" : e.units}
           save={n => void e.update({ ...p, shape: { ...p.shape, [key]: n * factor } as Shape }, `Edit ${key}`)} />;
       })}
+      {p.shape.kind === "Box" && !p.shape.slots && <p className="hint mt-2">
+        Set a rim for a pocket. A zero floor cuts all the way through.
+      </p>}
     </div>
     <Placement editor={e} part={p} field="position" />
     <Placement editor={e} part={p} field="rotation" />
@@ -165,7 +173,7 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
 function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   const [text, setText] = useState("");
   const examples = ["Make it 20% smaller", "Use ABS", "Use Aluminum"];
-  if (part.shape.kind === "Box") examples.push("Set 6 slots", "Fillet 2 mm");
+  if (part.shape.kind === "Box" && !part.shape.rim) examples.push("Set 6 slots", "Fillet 2 mm");
   if (part.shape.kind === "Cylinder") examples.push("Bore 4 mm");
   function submit(ev: FormEvent) { ev.preventDefault(); void e.propose(text); }
   return <div className="section commands">
@@ -176,7 +184,10 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
       <p>{e.preview.doc.revisions[e.preview.doc.index].label}</p>
       {[current(e.doc).parts.find(p => p.id === part.id)!, part].map((p, i) =>
         <p key={i} className="hint">{i ? "After" : "Before"}: {dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm · {p.material}
-          {p.shape.kind === "Box" && ` · ${p.shape.slots} slots · R${+p.shape.fillet.toFixed(4)} mm`}
+          {p.shape.kind === "Box" && ` · R${+p.shape.fillet.toFixed(4)} mm`}
+          {p.shape.kind === "Box" && (p.shape.rim
+            ? ` · Rim ${+p.shape.rim.toFixed(4)} mm · Floor ${+p.shape.floor.toFixed(4)} mm`
+            : ` · ${p.shape.slots} slots`)}
           {p.shape.kind === "Cylinder" && ` · Bore Ø${+p.shape.bore.toFixed(4)} mm`}</p>)}
       <div className="flex gap-2"><Button variant="default" onClick={e.approve}><Check size={16} />Apply</Button>
         <Button variant="outline" onClick={e.cancel}>Cancel</Button></div>

@@ -12,7 +12,8 @@ type Command = z.infer<typeof commandSchema>;
 
 function resize(s: Shape, f: number): Shape {
   switch (s.kind) {
-    case "Box": return { ...s, width: s.width * f, depth: s.depth * f, height: s.height * f, fillet: s.fillet * f };
+    case "Box": return { ...s, width: s.width * f, depth: s.depth * f, height: s.height * f,
+      fillet: s.fillet * f, rim: s.rim * f, floor: s.floor * f };
     case "Cylinder": return { ...s, diameter: s.diameter * f, height: s.height * f, bore: s.bore * f };
     case "Sphere": return { ...s, diameter: s.diameter * f };
   }

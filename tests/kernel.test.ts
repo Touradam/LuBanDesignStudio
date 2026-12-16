@@ -35,6 +35,14 @@ test("boolean through bore and slot pattern remove the analytic swept volume", (
   near(kernel.build(box(100, 80, 10, 0, 4)).volume, (8000 - 4 * area) * 10);
   assert.equal(occt.shapeCount, 0);
 });
+test("blind pockets and perimeter seals leave the specified stock", () => {
+  const pocket = (floor: number) => box(100, 80, 10, 0, 0, { rim: 4, floor });
+  near(kernel.build(pocket(0)).volume, 80000 - 92 * 72 * 10);
+  near(kernel.build(pocket(3)).volume, 80000 - 92 * 72 * 7);
+  assert.throws(() => kernel.build(pocket(10)));
+  assert.throws(() => kernel.build(box(10, 8, 2, 0, 0, { rim: 4, floor: 0 })));
+  assert.equal(occt.shapeCount, 0);
+});
 test("failed inputs cannot poison subsequent rebuilds", () => {
   assert.throws(() => kernel.build(cylinder(10, 5, 15)));
   assert.throws(() => kernel.build(box(3, 5, 5, 2)));

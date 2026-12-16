@@ -16,9 +16,9 @@ export function sample(): Document {
     doc = commit(doc, label, { ...project, parts: [...project.parts, ...parts] });
     parts = [];
   }
-  add("base", "Lower housing", box(164, 106, 34, 7), [0, 0, 21], "Graphite");
+  add("base", "Lower housing", box(164, 106, 34, 7, 0, { rim: 10, floor: 4 }), [0, 0, 21], "Graphite");
   stage("Base body");
-  add("seal", "Perimeter seal", box(156, 98, 2.8, 1.2), [0, 0, 39.4], "Safety orange");
+  add("seal", "Perimeter seal", box(156, 98, 2.8, 1.2, 0, { rim: 6, floor: 0 }), [0, 0, 39.4], "Safety orange");
   stage("Seal");
   add("lid", "Top cover", box(164, 106, 14, 6, 10), [0, 0, 47.8], "Aluminum");
   stage("Vented cover");

@@ -21,6 +21,7 @@ export const shapeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("Box"), width: length, depth: length, height: length,
     fillet: z.number().min(0).max(5000), slots: z.int().min(0).max(16),
+    rim: z.number().nonnegative().default(0), floor: z.number().nonnegative().default(0),
   }),
   z.strictObject({
     kind: z.literal("Cylinder"), diameter: length, height: length,
@@ -34,6 +35,11 @@ export const shapeSchema = z.discriminatedUnion("kind", [
       fail("Fillet must be zero or at least 0.01 mm and less than half the smallest side.");
     if (s.slots && (s.width / s.slots < 2 || s.depth < 4))
       fail("Allow at least 2 mm width per slot and 4 mm depth.");
+    if (s.rim && (s.rim < s.fillet + 0.1 || Math.min(s.width, s.depth) - 2 * s.rim < 0.1))
+      fail("Rim must exceed the fillet by 0.1 mm and leave room for a pocket.");
+    if (s.floor && (!s.rim || s.floor < 0.1 || s.height - s.floor < 0.1))
+      fail("A pocket floor needs a rim and at least 0.1 mm of stock and cut depth.");
+    if (s.rim && s.slots) fail("Use a separate vented cover for a pocketed box.");
   }
   if (s.kind === "Cylinder" && s.bore && (s.bore < 0.1 || s.diameter - s.bore < 0.2))
     fail("Bore must leave a wall of at least 0.1 mm.");
@@ -89,8 +95,9 @@ export function replace(project: Project, part: Part): Project {
   if (!project.parts.some(p => p.id === part.id)) throw Error("Component no longer exists.");
   return projectSchema.parse({ ...project, parts: project.parts.map(p => p.id === part.id ? part : p) });
 }
-export function box(width: number, depth: number, height: number, fillet = 0, slots = 0): Shape {
-  return { kind: "Box", width, depth, height, fillet, slots };
+export function box(width: number, depth: number, height: number, fillet = 0, slots = 0,
+  pocket = { rim: 0, floor: 0 }): Shape {
+  return { kind: "Box", width, depth, height, fillet, slots, ...pocket };
 }
 export function cylinder(diameter: number, height: number, bore = 0): Shape {
   return { kind: "Cylinder", diameter, height, bore };

@@ -22,6 +22,12 @@ function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   const { width: w, depth: d, height: h, fillet, slots } = shape;
   let body = k.makeBox(w, d, h);
   if (fillet) body = k.fillet(body, k.getSubShapes(body, "edge"), fillet);
+  if (shape.rim) {
+    const { rim, floor } = shape;
+    const bottom = floor || -1;
+    const cutter = k.makeBox(w - rim * 2, d - rim * 2, h - bottom + 1);
+    body = k.cut(body, k.translate(cutter, rim, rim, bottom));
+  }
   if (slots) {
     const pitch = w * 0.58 / slots;
     const gap = Math.min(pitch * 0.45, d * 0.14);
