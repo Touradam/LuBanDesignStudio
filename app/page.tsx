@@ -231,7 +231,7 @@ export default function Studio() {
         <div className="plane-options">{planes.map((plane, i) => <button key={plane} onClick={() => {
           picker.current?.close();
           editSketch({ id: crypto.randomUUID(), name: `Sketch ${e.project.sketches.length + 1}`,
-            plane, visible: true, archived: false, entities: [] });
+            plane, visible: true, archived: false, entities: [], constraints: [] });
         }}>
           <svg width="58" height="53" viewBox="0 0 58 53" aria-hidden>
             <path fill="none" stroke="#adb8c3" d="M29 3 54 15V39L29 51 4 39V15ZM4 15 29 27 54 15M29 27V51" />

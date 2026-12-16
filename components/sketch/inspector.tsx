@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Move, Ruler, Trash2 } from "lucide-react";
 import { lineLength, preciseEnd } from "../../lib/drawing";
 import { message } from "../../lib/model";
@@ -7,6 +7,7 @@ import { NumberField, TextField } from "../panels";
 import { Button } from "../ui/button";
 import type { Editor } from "../use-editor";
 import { isDrawing, type Session } from "./use-sketch";
+import { Constraints } from "./constraints";
 
 type Props = { session: Session; editor: Editor };
 function Placement({ session: s, editor: e }: Props) {
@@ -76,14 +77,17 @@ function Parameters({ session: s, editor: e, item }: Props & { item: Entity }) {
 
 export function SketchInspector({ session: s, editor: e }: Props) {
   const [showList, toggleList] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { panel.current?.scrollTo(0, 0); }, [s.tool, s.picked]);
   const entity = s.selected.length === 1 ? s.selected[0] : undefined;
   return <aside className="sketch-inspector">
     <div className="panel-head">
       <TextField label="sketch" value={s.sketch.name} save={s.rename} />
       <span className="plane-tag">{s.sketch.plane}</span>
     </div>
-    <div className="panel-scroll">
+    <div className="panel-scroll" ref={panel}>
       {(isDrawing(s.tool) || s.tool === "move") && <Placement key={`${s.tool}:${e.units}`} session={s} editor={e} />}
+      <Constraints s={s} e={e} />
       {s.selected.length > 0 && <div className="section">
         <h3>{entity ? `Selected ${entity.kind}` : `${s.selected.length} selected`}</h3>
         <div className="flex gap-2">
@@ -91,7 +95,7 @@ export function SketchInspector({ session: s, editor: e }: Props) {
           <Button variant="outline" size="sm" onClick={s.remove}><Trash2 size={14} />Remove</Button>
         </div>
         {entity && <Parameters session={s} editor={e} item={entity} />}
-        <p className="hint mt-2">Changes affect selected entities only. Endpoints are not constrained.</p>
+        <p className="hint mt-2">Connected geometry follows edits. Edit a driving dimension to change a locked size.</p>
       </div>}
       <div className="section profile-status" aria-live="polite">
         <h3>Profiles<small>{s.sketch.entities.length} entities</small></h3>
@@ -100,7 +104,7 @@ export function SketchInspector({ session: s, editor: e }: Props) {
             <span>{s.report.open.length} open</span><span>{s.report.invalid.length} invalid</span></div>
           {s.report.issues.map(issue => <p className="issue" key={issue}>{issue}</p>)}
           {(s.report.invalid.length + s.report.open.length > 0) && <p className="hint">Save as a sketch now. Repair flagged edges before using these profiles for solids.</p>}
-          {!s.report.issues.length && <p className="hint">Green edges form closed boundaries. Points and dashed construction lines are excluded.</p>}
+          {!s.report.issues.length && <p className="hint">Green boundaries are closed. Solid endpoint dots indicate fully constrained entities. Dashed guides and points are excluded.</p>}
         </> : s.report === null ? <p className="issue">Analysis unavailable. Reopen the sketch to retry.</p> : "Checking boundaries…"}
       </div>
       <div className="section">
@@ -113,7 +117,7 @@ export function SketchInspector({ session: s, editor: e }: Props) {
         <Button size="sm" variant="outline" onClick={() => toggleList(!showList)}>{showList ? "Hide" : "Show"} entity list</Button>
         {showList && s.sketch.entities.map((item, i) => <button key={item.id} className="entity-entry"
           aria-pressed={s.picked.includes(item.id)} onClick={ev => {
-            if (s.tool !== "select") s.choose("select");
+            if (s.tool !== "select" && s.tool !== "dimension") s.choose("select");
             s.selectItem(item.id, ev.shiftKey);
           }}>{i + 1}. {item.kind}{item.construction ? " · construction" : ""}</button>)}
       </div>}

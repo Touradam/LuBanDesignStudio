@@ -64,8 +64,33 @@
 .entity-entry { text-align: left; padding: 7px 10px; width: 100%; border-radius: 7px; }
 .entity-entry:hover { background: var(--color-muted); }
 .entity-entry[aria-pressed=true] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
+.solve-state { margin-left: auto; font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+.ink.locked .endpoint, .ink.locked.point .stroke circle { fill: #162e48; stroke: #162e48; }
+.ink.locked:not(.guide) .stroke { stroke-width: 2.8; }
+.ink.conflicting { color: #b51371; }
+.ink.conflicting .stroke { stroke-dasharray: 3 2; stroke-width: 4; }
+.annotations { text-anchor: middle; font-weight: 600; font-variant-numeric: tabular-nums; }
+.annotations rect { stroke: currentColor; fill: #fff; }
+.annotations text { fill: currentColor; }
+.relation-mark { color: #59677c; font-size: 10px; cursor: pointer; }
+.dim { color: #364d69; }
+.dim-label { cursor: move; }
+.related, .relation-mark:hover, .dim-label:hover { color: #b44610; }
+.implicated { color: #b51371; }
+.composer, .dimension-fields { display: grid; gap: 10px; margin-block: 9px; }
+.composer label, .dimension-fields label { display: flex; gap: 7px; align-items: center; }
+.composer select, .dimension-fields input[type=number] {
+  background: #f5f6f8; border: 1px solid #d8dee7; font: inherit; border-radius: 6px; padding: 7px; min-width: 0; flex: 1;
+}
+.relations summary { padding: 6px 0; cursor: pointer; font-weight: 600; }
+.rule { display: flex; align-items: center; gap: 3px; border-top: 1px solid #edf0f3; }
+.rule button { padding: 7px 5px; border-radius: 5px; }
+.rule button:hover { background: #f1f4f7; }
+.rule button:first-child { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.rule button:last-child { font-size: 18px; }
+.rule small { display: block; }
 @media (max-width: 1190px) {
-  .sketch-tools { display: grid; grid-template-columns: repeat(6, 1fr); }
+  .sketch-tools { display: grid; grid-template-columns: repeat(7, 1fr); }
   .sketch-tools button { flex-direction: row; padding: 8px 3px; white-space: normal; line-height: 1.1; min-height: 40px; }
 }
 @media (max-width: 900px) {

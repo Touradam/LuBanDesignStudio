@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
   Check, Circle, CircleDot, DraftingCompass, Hand, LucideIcon, MousePointer2, MousePointerSquareDashed,
-  Move, PanelRight, PenLine, RectangleHorizontal, Redo2, Scan, Slash, Spline, SquareDashed, Undo2, X,
+  Move, PanelRight, PenLine, RectangleHorizontal, Redo2, Ruler, Scan, Slash, Spline, SquareDashed, Undo2, X,
 } from "lucide-react";
 import type { SketchTool } from "../../lib/drawing";
 import type { Sketch } from "../../lib/sketch";
@@ -11,9 +11,11 @@ import type { Editor } from "../use-editor";
 import { Board } from "./board";
 import { SketchInspector } from "./inspector";
 import { shortcuts, useSketch } from "./use-sketch";
+import { DimensionEditor } from "./constraints";
 
 const tools: Record<SketchTool, [string, LucideIcon, ...string[]]> = {
   select: ["Select", MousePointer2, "Select an entity. Shift-click to add to your selection."],
+  dimension: ["Dimension", Ruler, "Select geometry, choose a measurement and place the label."],
   point: ["Point", CircleDot, "Place a point."],
   line: ["Line", Slash, "Pick the start.", "Pick the endpoint."],
   polyline: ["Polyline", Spline, "Pick the start.", "Pick the next endpoint. Esc ends the chain."],
@@ -32,7 +34,7 @@ export default function SketchStudio({ editor: e, initial, close }: {
   const [inspect, show] = useState(true);
   const existing = e.project.sketches.some(sketch => sketch.id === initial.id);
   async function finish() {
-    if (s.pins.length && s.tool !== "polyline") {
+    if (s.placing || (s.pins.length && s.tool !== "polyline")) {
       s.warn("Complete the current operation or press Escape to discard the preview."); return;
     }
     if (await e.saveSketch(s.sketch, existing ? "Edit sketch" : "Create sketch", true)) close(true);
@@ -43,19 +45,19 @@ export default function SketchStudio({ editor: e, initial, close }: {
       <PenLine size={21} color="#e65a19" /><strong>Sketch</strong>
       <span className="plane-tag">{s.sketch.plane}</span>
       <div className="divider" />
-      <IconButton icon={Undo2} title="Undo sketch edit" disabled={!s.history.index || e.busy} click={() => s.revise(-1)} />
-      <IconButton icon={Redo2} title="Redo sketch edit" disabled={s.history.index === s.history.steps.length - 1 || e.busy} click={() => s.revise(1)} />
+      <IconButton icon={Undo2} title="Undo sketch edit" disabled={!s.history.index || e.busy || s.busy} click={() => s.revise(-1)} />
+      <IconButton icon={Redo2} title="Redo sketch edit" disabled={s.history.index === s.history.steps.length - 1 || e.busy || s.busy} click={() => s.revise(1)} />
       <span className="grow" />
       <IconButton icon={PanelRight} title="Toggle sketch properties" active={inspect} click={() => show(!inspect)} />
       <Button disabled={e.busy} onClick={() => close(false)}>Cancel</Button>
-      <Button variant="default" disabled={e.busy} onClick={finish}><Check size={16} />Finish Sketch</Button>
+      <Button variant="default" disabled={e.busy || s.busy} onClick={finish}><Check size={16} />Finish Sketch</Button>
     </header>
-    <div className="workspace" inert={e.busy}>
+    <div className="workspace" inert={e.busy || s.busy}>
       <div className="drawing">
         <div className="sketch-tools" role="toolbar" aria-label="Sketch tools">
           {Object.entries(shortcuts).map(([key, tool]) => {
             const [label, Icon] = tools[tool];
-            return <button key={tool} onClick={() => s.choose(tool)} title={`${label} (${key.toUpperCase()})`}
+            return <button key={tool} onClick={() => { s.choose(tool); if (tool === "dimension") show(true); }} title={`${label} (${key.toUpperCase()})`}
               aria-pressed={s.tool === tool} disabled={tool === "move" && !s.picked.length}>
               <Icon size={18} />{label}
             </button>;
@@ -66,12 +68,17 @@ export default function SketchStudio({ editor: e, initial, close }: {
             <MousePointerSquareDashed size={18} />Multi-select
           </button>
         </div>
-        <div className="instruction"><strong>{title}</strong>{instructions[s.pins.length]}</div>
+        <div className="instruction"><strong>{title}</strong>{s.placing ? "Pick a position for the label. Esc cancels." : instructions[s.pins.length]}
+          <span className="solve-state" role="status">{s.busy ? "Solving…" : s.implicated.length ? "Check constraints" :
+            !s.analysis ? "Analysis pending" : !s.sketch.entities.length ? "Empty" :
+            `${s.analysis.dof ? "Under-constrained" : "Fully constrained"} · ${s.analysis.dof} DoF${s.analysis.redundant.length ? ` · ${s.analysis.redundant.length} dependent` : ""}`}</span>
+        </div>
         <Board session={s} editor={e} />
       </div>
       {inspect && <SketchInspector session={s} editor={e} />}
     </div>
-    {(s.error || e.error) && <div className="notice" role="alert">{s.error || e.error}
+    {s.editing && <DimensionEditor s={s} e={e} d={s.editing} />}
+    {!s.editing && (s.error || e.error) && <div className="notice" role="alert">{s.error || e.error}
       <IconButton icon={X} title="Dismiss" click={() => { s.warn(""); e.setError(""); }} /></div>}
   </main>;
 }

@@ -8,7 +8,7 @@ const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsa
 const errors: string[] = [];
 function controls(page: Page) {
   page.setDefaultTimeout(15000);
-  page.on("pageerror", error => errors.push(error.message));
+  page.on("pageerror", error => { console.error(error.message); errors.push(error.message); });
   const button = (name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
   const click = async (name: string | RegExp) => button(name).click();
   const input = (name: string) => page.getByLabel(name, { exact: true });
@@ -154,6 +154,84 @@ async function desktop(page: Page) {
   console.log("Desktop: 100 × 60, R15, snapping, profiles, edits, native download/reopen, reload, solid and command checks passed");
 }
 
+async function parametric() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, fill, input, wait, saved, create } = controls(page);
+  await page.goto(url);
+  await page.locator(".loading").waitFor({ state: "hidden" });
+  await create("XY");
+  const sheet = page.locator("svg.sheet");
+  const place = async (x: number, y: number) => {
+    const box = await sheet.boundingBox();
+    assert.ok(box);
+    await sheet.click({ position: { x: box.width / 2 + x, y: box.height / 2 + y } });
+  };
+  await click("Rectangle"); await fill("Width", 100); await fill("Height", 60);
+  await click("Add rectangle"); await wait("Under-constrained · 4 DoF");
+  await click("Select"); await click("Show entity list"); await click("1. line");
+  await click("Apply constraint"); await wait("Under-constrained · 2 DoF");
+  await click("Dimension"); await click("Place dimension"); await place(130, 60);
+  await wait("Under-constrained · 1 DoF");
+  await click("2. line"); await click("Dimension"); await click("Place dimension"); await place(-60, -95);
+  await wait("Fully constrained · 0 DoF");
+  await click("1. line"); await click("Dimension");
+  await input("Relationship").selectOption({ label: "Horizontal distance" });
+  await input("Reference only").check(); await click("Place dimension"); await place(130, 120);
+  await wait("(100 mm)");
+  const label = (text: string) => page.locator(".dim-label").getByText(text, { exact: true });
+  const edit = async (from: string, n: number) => {
+    await label(from).dblclick();
+    await page.getByRole("dialog").getByLabel("Dimension value").fill(String(n));
+    await click("Update dimension");
+  };
+  const start = performance.now();
+  await edit("100 mm", 150); await wait("(150 mm)"); await wait("1 closed");
+  console.log(`Browser dimension edit (including dialog and Playwright): ${Math.round(performance.now() - start)} ms`);
+  await click("Undo sketch edit"); await wait("(100 mm)");
+  await click("Redo sketch edit"); await wait("(150 mm)");
+  const before = await label("150 mm").boundingBox();
+  assert.ok(before);
+  await page.mouse.move(before.x + 5, before.y + 6); await page.mouse.down();
+  await page.mouse.move(before.x + 65, before.y + 6, { steps: 5 }); await page.mouse.up();
+  await page.waitForFunction(x => Array.from(document.querySelectorAll(".dim-label text"))
+    .some(item => item.textContent === "150 mm" && item.getBoundingClientRect().x > x + 50), before.x);
+  await click("1. line"); await click("Dimension"); await fill("Dimension value", 120);
+  await click("Place dimension"); await place(-100, 100);
+  await page.getByRole("alert").filter({ hasText: "Conflict" }).waitFor();
+  await wait("(150 mm)"); await page.keyboard.press("Escape");
+  await click("Circle"); await fill("Radius", 15); await click("Add circle"); await wait("5 entities");
+  await click("Select"); await click("5. circle"); await click("Apply constraint");
+  await wait("Under-constrained · 1 DoF");
+  await click("Dimension"); await click("Place dimension"); await place(-100, -90);
+  await wait("R15 mm"); await edit("R15 mm", 25); await wait("R25 mm");
+  await wait("Fully constrained · 0 DoF");
+  await click("Fit sketch");
+  await click("Finish Sketch"); await wait("Create sketch");
+  const doc = await saved(), sketch = current(doc).sketches[0];
+  assert.equal(sketch.constraints.length, 14);
+  assert.deepEqual(sketch.entities[0], { id: sketch.entities[0].id, construction: false, kind: "line", a: [0, 0], b: [150, 0] });
+  assert.deepEqual(sketch.entities[4], { id: sketch.entities[4].id, construction: false, kind: "circle", center: [0, 0], radius: 25 });
+  const download = page.waitForEvent("download");
+  await click("Download");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await (await download).createReadStream()) chunks.push(Buffer.from(chunk));
+  const buffer = Buffer.concat(chunks);
+  assert.deepEqual(decode(buffer.toString()), doc);
+  await click("Undo (Ctrl+Z)");
+  page.once("dialog", dialog => void dialog.accept());
+  await page.locator("input[type=file]").setInputFiles({ name: "dimensions.luban", mimeType: "application/json", buffer });
+  await click("Edit Sketch 1");
+  assert.deepEqual(await saved(), doc);
+  await wait("Fully constrained · 0 DoF");
+  await edit("150 mm", 120); await wait("(120 mm)");
+  await click("Undo sketch edit"); await wait("(150 mm)");
+  await click("Redo sketch edit"); await wait("(120 mm)");
+  await click("Cancel");
+  assert.deepEqual(await saved(), doc);
+  console.log("Parametric: fixed rectangle and circle, live reference, label drag, conflicts, history and native reopen passed");
+  await page.close();
+}
+
 async function recovery() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const { click, wait } = controls(page);
@@ -181,8 +259,12 @@ async function compact(width: number, height: number, plane: string) {
   await create(plane);
   await click("Center rectangle"); await fill("Width", 100); await fill("Height", 60);
   await click("Add center rectangle"); await wait("1 closed");
+  await click("Select"); await click("Show entity list"); await click("1. line");
+  await click("Dimension"); await fill("Dimension value", 110); await click("Place dimension");
   const rect = await page.locator(".sheet").boundingBox();
   assert.ok(rect && rect.width > 300 && rect.height > 170);
+  await page.locator(".sheet").tap({ position: { x: rect.width / 2, y: rect.height * 0.2 } });
+  await wait("110 mm"); await wait("Under-constrained · 1 DoF");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   await click("Point");
   await page.locator(".sheet").tap({ position: { x: rect.width / 2, y: rect.height / 2 } });
@@ -198,6 +280,7 @@ async function compact(width: number, height: number, plane: string) {
 }
 
 try {
+  await parametric();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await desktop(page);
   await page.close();

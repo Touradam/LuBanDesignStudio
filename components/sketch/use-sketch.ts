@@ -1,38 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   active, anchors, draw, record, references, translate, travel, type DrawTool, type SketchTool,
 } from "../../lib/drawing";
 import { message } from "../../lib/model";
-import type { ProfileReport } from "../../lib/profiles";
+import type { Constraint, Dimension } from "../../lib/constraint-schema";
+import { automatic } from "../../lib/relations";
+import { useSolver } from "./use-solver";
 import { distance, EPS, subtract, type Entity, type Sketch, type XY } from "../../lib/sketch";
 
-function useProfiles(entities: Entity[]) {
-  const worker = useRef<Worker | null>(null);
-  const sequence = useRef(0);
-  const [latest, setLatest] = useState<{ source: Entity[]; report?: ProfileReport }>();
-  useEffect(() => {
-    const instance = new Worker(new URL("../../lib/profiles.worker.ts", import.meta.url), { type: "module" });
-    worker.current = instance;
-    return () => instance.terminate();
-  }, []);
-  useEffect(() => {
-    const instance = worker.current!;
-    const token = ++sequence.current;
-    instance.onmessage = ({ data }) => {
-      if (token === data.token) setLatest({ source: entities, report: data.report });
-    };
-    instance.onerror = () => setLatest({ source: entities });
-    instance.postMessage({ token, entities });
-  }, [entities]);
-  return latest?.source === entities ? latest.report ?? null : undefined;
-}
-
 export const shortcuts = {
-  v: "select", p: "point", l: "line", w: "polyline", r: "rectangle", b: "center",
+  v: "select", d: "dimension", p: "point", l: "line", w: "polyline", r: "rectangle", b: "center",
   c: "circle", a: "arc", m: "move", h: "pan",
 } satisfies Record<string, SketchTool>;
 export const isDrawing = (tool: SketchTool): tool is DrawTool =>
-  tool !== "select" && tool !== "move" && tool !== "pan";
+  tool !== "select" && tool !== "move" && tool !== "pan" && tool !== "dimension";
 export type Session = ReturnType<typeof useSketch>;
 
 export function useSketch(original: Sketch) {
@@ -46,14 +27,24 @@ export function useSketch(original: Sketch) {
   const [snapping, setSnapping] = useState(true);
   const [gridSnap, setGridSnap] = useState(true);
   const [pins, setPins] = useState<XY[]>([]);
-  const [error, warn] = useState("");
-  const selected = sketch.entities.filter(e => picked.includes(e.id));
+  const [auto, setAuto] = useState(true);
+  const [symbols, setSymbols] = useState(true);
+  const [dimensions, setDimensions] = useState(true);
+  const [placing, setPlacing] = useState<Dimension>();
+  const [editing, setEditing] = useState<Dimension>();
+  const [chain, setChain] = useState<Entity>();
+  const solver = useSolver();
+  const { error, warn, busy, latest, request } = solver;
+  const inspect = useEffectEvent(() => request({ sketch: original, preserve: true }));
+  useEffect(() => { inspect(); }, [original]);
+  const selected = picked.map(id => sketch.entities.find(e => e.id === id)!);
   const targets = useMemo(() => references(sketch.entities), [sketch.entities]);
-  const report = useProfiles(sketch.entities);
-
-  function change(next: Sketch) {
-    setHistory(record(history, next));
-    warn("");
+  function change(next: Sketch, options: { drives?: Entity[]; rigid?: boolean; preserve?: boolean } = {}, done?: () => void) {
+    if (busy) return;
+    request({ sketch: next, ...options }, valid => {
+      setHistory(record(history, valid));
+      done?.();
+    });
   }
   function attempt(work: () => void) {
     try { work(); } catch (err) { warn(message(err)); }
@@ -62,50 +53,76 @@ export function useSketch(original: Sketch) {
     if (next === "move" && !picked.length) { warn("Select one or more entities to move."); return; }
     setTool(next);
     setPins([]);
+    setPlacing(undefined);
+    setChain(undefined);
     if (isDrawing(next)) select([]);
     warn("");
   }
   function revise(delta: number) {
-    setHistory(travel(history, delta));
+    if (busy) return;
+    const next = travel(history, delta);
+    setHistory(next);
+    request({ sketch: active(next), preserve: true });
+    setEditing(undefined);
     select([]);
     choose("select");
   }
   function edit(id: string, transform: (item: Entity) => Entity) {
-    attempt(() => change({ ...sketch, entities: sketch.entities.map(e => e.id === id ? transform(e) : e) }));
+    attempt(() => change(sketch, { drives: [transform(sketch.entities.find(e => e.id === id)!)] }));
   }
   function remove() {
     if (!picked.length) return;
-    change({ ...sketch, entities: sketch.entities.filter(e => !picked.includes(e.id)) });
-    select([]);
-    choose("select");
+    const constraints = sketch.constraints.filter(c => !c.refs.some(r => picked.includes(r.entity)));
+    const count = sketch.constraints.length - constraints.length;
+    if (count && !window.confirm(`Remove the selection and ${count} attached constraints or dimensions?`)) return;
+    change({ ...sketch, constraints, entities: sketch.entities.filter(e => !picked.includes(e.id)) },
+      { preserve: true }, () => { select([]); choose("select"); });
   }
   function toggleConstruction() {
     if (!picked.length || isDrawing(tool)) { setConstruction(!construction); return; }
     const value = !selected.every(e => e.construction);
-    change({ ...sketch, entities: sketch.entities.map(e => picked.includes(e.id) ? { ...e, construction: value } : e) });
+    change({ ...sketch, entities: sketch.entities.map(e => picked.includes(e.id) ? { ...e, construction: value } : e) }, { preserve: true });
   }
   function move(delta: XY) {
     attempt(() => {
       if (Math.hypot(...delta) <= EPS) throw Error("Specify a non-zero displacement.");
-      change({ ...sketch, entities: sketch.entities.map(e => picked.includes(e.id) ? translate(e, delta) : e) });
-      choose("select");
+      change(sketch, { drives: selected.map(e => translate(e, delta)), rigid: true }, () => choose("select"));
     });
   }
   function create(mode: DrawTool, points: XY[]) {
     attempt(() => {
       const entities = draw(mode, points, construction, () => crypto.randomUUID());
-      change({ ...sketch, entities: [...sketch.entities, ...entities] });
-      setPins(mode === "polyline" ? [points[1]] : []);
+      const rules = auto ? automatic(mode, entities, points[0], chain) : [];
+      change({ ...sketch, entities: [...sketch.entities, ...entities], constraints: [...sketch.constraints, ...rules] },
+        { preserve: true }, () => {
+          setPins(mode === "polyline" ? [points[1]] : []);
+          setChain(mode === "polyline" ? entities[0] : undefined);
+        });
     });
   }
   function selectItem(hit?: string, extend = false) {
+    setPlacing(undefined);
     if (!hit) select([]);
     else if (!(multi || extend)) select([hit]);
     else select(picked.includes(hit) ? picked.filter(id => id !== hit) : [...picked, hit]);
     warn("");
   }
+  function applyRule(rule: Constraint, preserve = false) {
+    const constraints = sketch.constraints.some(c => c.id === rule.id)
+      ? sketch.constraints.map(c => c.id === rule.id ? rule : c) : [...sketch.constraints, rule];
+    change({ ...sketch, constraints }, { preserve: preserve || ("value" in rule && rule.value === null) },
+      () => { setEditing(undefined); setPlacing(undefined); if (tool === "dimension") choose("select"); });
+  }
+  function removeRule(id: string) {
+    change({ ...sketch, constraints: sketch.constraints.filter(c => c.id !== id) }, { preserve: true });
+  }
+  function highlight(c: Constraint) {
+    choose("select");
+    select([...new Set(c.refs.map(r => r.entity))]);
+  }
   function place(point: XY, hit?: string, extend = false) {
-    if (tool === "select") selectItem(hit, extend);
+    if (placing) applyRule({ ...placing, label: point });
+    else if (tool === "select" || tool === "dimension") selectItem(hit, extend);
     else if (tool === "move") {
       if (pins.length) move(subtract(point, pins[0]));
       else setPins([point]);
@@ -120,8 +137,13 @@ export function useSketch(original: Sketch) {
   }
   useEffect(() => {
     function handle(event: KeyboardEvent) {
+      if (editing) return;
+      if (busy) {
+        if (event.key === "Escape") solver.cancel();
+        return;
+      }
       if (event.key === "Escape") {
-        if (pins.length) { setPins([]); warn(""); }
+        if (pins.length) { setPins([]); setChain(undefined); warn(""); }
         else { choose("select"); select([]); }
         if (event.target instanceof HTMLInputElement) event.target.blur();
         return;
@@ -143,8 +165,10 @@ export function useSketch(original: Sketch) {
     return () => window.removeEventListener("keydown", handle);
   });
   return {
-    sketch, history, report, tool, pins, picked, selected, targets, multi, setMulti, choose, revise, remove,
+    sketch, history, report: latest?.report, analysis: latest?.analysis, tool, pins, picked, selected, targets, multi, setMulti, choose, revise, remove,
+    busy, auto, setAuto, symbols, setSymbols, dimensions, setDimensions, placing, setPlacing, editing, setEditing,
+    applyRule, removeRule, highlight, implicated: solver.implicated,
     error, warn, grid, setGrid, snapping, setSnapping, gridSnap, setGridSnap, construction, toggleConstruction,
-    place, selectItem, create, edit, move, rename: (name: string) => attempt(() => change({ ...sketch, name })),
+    place, selectItem, create, edit, move, rename: (name: string) => attempt(() => change({ ...sketch, name }, { preserve: true })),
   };
 }

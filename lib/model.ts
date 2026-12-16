@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { featureSchema, sourceFeatures, validateFeatures } from "./features";
-import { identifier, sketchSchema, type Sketch } from "./sketch";
+import { identifier, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
+import { checkSolution } from "./equations";
 
 export const finishes = {
   Aluminum: "#c4cad1",
@@ -66,7 +67,10 @@ export const projectSchema = legacyProject.extend({
     items => new Set(items.map(s => s.id)).size === items.length, "Duplicate sketch ID."),
   features: z.array(featureSchema).max(115),
 }).superRefine((project, ctx) => {
-  try { validateFeatures(project); }
+  try {
+    validateFeatures(project);
+    for (const sketch of project.sketches) checkSolution(sketch.entities, sketch.constraints);
+  }
   catch (err) { ctx.addIssue({ code: "custom", message: message(err) }); }
 });
 export type Project = z.infer<typeof projectSchema>;
@@ -77,18 +81,33 @@ const legacySchema = z.strictObject({
 });
 const revision = z.strictObject({ label: name, project: projectSchema });
 const documentSchema = z.strictObject({
-  format: z.literal("luban/2"), projectId: id,
+  format: z.literal("luban/3"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
 }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
 export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
-export const storageKey = "luban:document:2";
+export const phaseTwoKey = "luban:document:2";
+export const storageKey = "luban:document:3";
+const phaseTwo = z.strictObject({
+  format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
+  revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
+    features: z.array(featureSchema).max(115), sketches: z.array(unconstrainedSketch).max(32),
+  }) })).min(1).max(historyLimit),
+});
 export function migrate(input: unknown): Document {
+  if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
+    const old = phaseTwo.parse(input);
+    return documentSchema.parse({ ...old, format: "luban/3",
+      revisions: old.revisions.map(({ label, project }) => ({ label, project: {
+        ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
+      } })),
+    });
+  }
   const old = legacySchema.parse(input);
   return documentSchema.parse({
-    format: "luban/2", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/3", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -97,8 +116,8 @@ export function migrate(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (data?.format === "luban/1") return migrate(data);
-  if (data?.format !== "luban/2") throw Error("Unsupported project version. Open a luban/1 or luban/2 document.");
+  if (data?.format === "luban/1" || data?.format === "luban/2") return migrate(data);
+  if (data?.format !== "luban/3") throw Error("Unsupported project version. Open a luban/1, luban/2 or luban/3 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {

@@ -10,14 +10,14 @@ import type { Sketch } from "../lib/sketch";
 const doc = sample();
 const legacy = { format: "luban/1", index: 2, revisions: doc.revisions.map(({ label, project: { name, parts } }) =>
   ({ label, project: { name, parts } })) };
-const sketch: Sketch = { id: "s", name: "Mount", plane: "XZ", visible: true, archived: false, entities: [
+const sketch: Sketch = { id: "s", name: "Mount", plane: "XZ", visible: true, archived: false, constraints: [], entities: [
   { kind: "circle", center: [1, 2], radius: 15, id: "e", construction: false },
 ] };
 
 test("v1 migration preserves every revision, component, placement, label and redo cursor", () => {
   const migrated = decode(JSON.stringify(legacy));
   assert.equal(migrated.index, 2);
-  assert.equal(migrated.format, "luban/2");
+  assert.equal(migrated.format, "luban/3");
   for (const [i, step] of migrated.revisions.entries()) {
     assert.deepEqual(step, doc.revisions[i]);
   }

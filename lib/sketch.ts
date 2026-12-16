@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { identifier } from "./constraint-schema";
+import { constraintsSchema, identifier } from "./constraint-schema";
 
 export { identifier };
 export const planes = ["XY", "XZ", "YZ"] as const;
@@ -63,10 +63,11 @@ export const entitySchema = z.discriminatedUnion("kind", [
   }
 });
 export type Entity = z.infer<typeof entitySchema>;
-export const sketchSchema = z.strictObject({
+export const unconstrainedSketch = z.strictObject({
   id: identifier, name: z.string().trim().min(1).max(64), plane: z.enum(planes),
   visible: z.boolean(), archived: z.boolean(),
   entities: z.array(entitySchema).max(500).refine(items => new Set(items.map(e => e.id)).size === items.length,
     "Duplicate sketch entity ID."),
 });
+export const sketchSchema = unconstrainedSketch.extend({ constraints: constraintsSchema });
 export type Sketch = z.infer<typeof sketchSchema>;

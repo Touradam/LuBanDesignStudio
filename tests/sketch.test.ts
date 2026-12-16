@@ -11,7 +11,7 @@ const line = (a: XY, b: XY) => draw("line", [a, b], false, id)[0];
 const rect = draw("rectangle", [origin, preciseEnd("rectangle", origin, 100, 60)], false, id);
 const circle = draw("circle", [[50, 30], [65, 30]], false, id)[0];
 const arch = draw("arc", [[0, 0], [1, 1], [2, 0]], false, id)[0];
-const draft: Sketch = { id: "s", name: "Sketch", plane: "YZ", entities: rect, visible: true, archived: false };
+const draft: Sketch = { id: "s", name: "Sketch", plane: "YZ", entities: rect, constraints: [], visible: true, archived: false };
 
 test("orthonormal plane frames map both ways including signed normal offset", () => {
   assert.deepEqual(world("XY", [5, 10], 2), [5, 10, 2]);

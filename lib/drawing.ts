@@ -4,7 +4,7 @@ import {
 } from "./sketch";
 
 export type DrawTool = "point" | "line" | "polyline" | "rectangle" | "center" | "circle" | "arc";
-export type SketchTool = DrawTool | "select" | "move" | "pan";
+export type SketchTool = DrawTool | "select" | "move" | "pan" | "dimension";
 export const anchors = (tool: DrawTool) => tool === "point" ? 1 : tool === "arc" ? 3 : 2;
 export function rectangle(a: XY, b: XY, centered: boolean): XY[] {
   const start = centered ? subtract(a, subtract(b, a)) : a;

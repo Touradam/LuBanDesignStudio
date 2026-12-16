@@ -1,12 +1,14 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Focus, Grid2X2, Layers, Magnet, Minus, Plus } from "lucide-react";
-import { draw, samples, snap, translate } from "../../lib/drawing";
+import { draw, samples, snap } from "../../lib/drawing";
 import { arc, distance, subtract, type Entity, type XY } from "../../lib/sketch";
 import { IconButton } from "../panels";
 import type { Editor } from "../use-editor";
 import { GraphicsBoundary } from "../viewport";
 import { isDrawing, type Session } from "./use-sketch";
 import { ProjectionLayer } from "./world";
+import { Annotations } from "./annotations";
+import { useMovement } from "./use-solver";
 
 function path(e: Exclude<Entity, { kind: "circle" | "point" }>) {
   if (e.kind === "line") return `M${e.a} L${e.b}`;
@@ -17,14 +19,13 @@ const Ink = memo(function Ink({ item: e, zoom, state }: { item: Entity; zoom: nu
   const shape = e.kind === "point" ? <circle cx={e.at[0]} cy={e.at[1]} r={3 / zoom} />
     : e.kind === "circle" ? <circle cx={e.center[0]} cy={e.center[1]} r={e.radius} /> : <path d={path(e)} />;
   const marks = e.kind === "circle" ? [e.center] : e.kind === "point" ? [] : [e.a, e.b];
-  return <g data-entity={e.id} className={`ink ${e.construction ? "guide" : ""} ${state}`}>
+  return <g data-entity={e.id} className={`ink ${e.kind} ${e.construction ? "guide" : ""} ${state}`}>
     <g className="hit-target">{shape}</g><g className="stroke">{shape}</g>
     {marks.map(([x, y], i) => <circle className="endpoint" key={i} cx={x} cy={y} r={2.6 / zoom} />)}
   </g>;
 });
 function preview(s: Session, p: XY): Entity[] {
   if (!s.pins.length) return [];
-  if (s.tool === "move") return s.selected.map(e => translate(e, subtract(p, s.pins[0])));
   if (!isDrawing(s.tool)) return [];
   let i = 0;
   try {
@@ -90,7 +91,7 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
   }
   function locate(ev: PointerEvent<SVGSVGElement>) {
     const raw = coords(ev.clientX, ev.clientY);
-    return !s.snapping || ev.altKey || s.tool === "select" || s.tool === "pan"
+    return !s.snapping || ev.altKey || s.tool === "select" || s.tool === "pan" || s.tool === "dimension"
       ? { point: raw, label: "" }
       : snap(raw, s.targets, zoom, s.gridSnap ? spacing : 0, s.pins.at(-1));
   }
@@ -118,8 +119,12 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
       for (const id of s.report[status].flat()) map.set(id, status);
     return map;
   }, [s.report]);
-  const items = preview(s, cursor.point);
-  const hint = measure(s, cursor.point, e.factor, items);
+  const delta = subtract(cursor.point, s.pins[0] ?? zero);
+  const movement = useMovement(s.sketch, s.picked, ...delta, s.tool === "move" && !!s.pins.length);
+  const items = movement?.items ?? preview(s, cursor.point);
+  const hint = movement && !movement.items ? "" : measure(s, cursor.point, e.factor, items);
+  const conflict = new Set(s.implicated.flatMap(c => c.refs.map(r => r.entity)));
+  const fully = new Set(s.analysis?.fully);
   const [x, y] = cursor.point;
   const sx = x0 + zoom * x, sy = y0 - zoom * y;
   return <div className="drawing-board" ref={root}>
@@ -143,16 +148,19 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
       <text x={x0 + 8} y={21} fill="#17745e">{plane[1]}</text>
       <g transform={`translate(${x0} ${y0}) scale(${zoom} ${-zoom})`}>
         {entities.map(item => <Ink key={item.id} item={item} zoom={zoom}
-          state={s.picked.includes(item.id) ? "picked-ink" : classification.get(item.id) ?? ""} />)}
+          state={[classification.get(item.id), fully.has(item.id) && "locked", s.picked.includes(item.id) && "picked-ink",
+            conflict.has(item.id) && "conflicting"].filter(Boolean).join(" ")} />)}
         <g pointerEvents="none">
           {items.map(item => <Ink key={item.id} item={item} zoom={zoom} state="preview-ink" />)}
           {s.pins.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={4 / zoom} fill="#ee651f" />)}
         </g>
       </g>
+      <Annotations s={s} e={e} coords={coords} zoom={zoom} cursor={cursor.point}
+        screen={([x, y]) => [x0 + x * zoom, y0 - y * zoom]} />
       {cursor.label && <rect x={sx - 5} y={sy - 5} width="10" height="10" stroke="#f46120" strokeWidth="2" fill="none" pointerEvents="none" />}
     </svg>
-    {(cursor.label || hint) && <div className="snap-hint" style={{ left: Math.max(0, Math.min(width - 150, sx + 14)), top: Math.max(8, sy - 38) }}>
-      {[cursor.label, hint && `${hint} ${e.units}`].filter(Boolean).join(" · ")}
+    {(cursor.label || hint || movement && !movement.items) && <div className="snap-hint" style={{ left: Math.max(0, Math.min(width - 150, sx + 14)), top: Math.max(8, sy - 38) }}>
+      {movement && !movement.items ? "Move blocked" : [cursor.label, hint && `${hint} ${e.units}`].filter(Boolean).join(" · ")}
     </div>}
     <div className="board-controls">
       <IconButton icon={Minus} title="Zoom out" click={() => zoomBy(0.8)} />
