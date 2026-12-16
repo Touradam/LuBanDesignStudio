@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { constraintsSchema, type Constraint } from "./constraint-schema";
 import { checkSolution, coordinates, layout, restore, tolerance, type Equation } from "./equations";
-import { entitySchema, type Entity } from "./sketch";
+import { EPS, entitySchema, type Entity } from "./sketch";
 
 export class SolveError extends Error {
   constructor(public state: "conflict" | "unresolved", public implicated: Constraint[], reason: string) {
@@ -46,7 +46,12 @@ function solveBlock(rows: Equation[], roots: number[], offset: number[], x: numb
   if (variables.length > 256 || rows.length > 128)
     throw new SolveError("unresolved", owners, "Nonlinear group too large. Split it into smaller groups.");
   const cols = new Map(variables.map((i, col) => [i, col]));
-  const read = (row: Equation) => row.read(row.indices.map(i => x[roots[i]] + offset[i]));
+  const read = (row: Equation) => {
+    try { return row.read(row.indices.map(i => x[roots[i]] + offset[i])); }
+    catch {
+      throw new SolveError("unresolved", owners, "Undefined direction. Separate coincident points first.");
+    }
+  };
   let dependent: Constraint[] = [];
   for (let step = 0; step <= 40; step++) {
     const basis: number[][] = [];
@@ -65,6 +70,11 @@ function solveBlock(rows: Equation[], roots: number[], offset: number[], x: numb
         if (col !== undefined) g[col] += gradient[k];
       });
       const norm = Math.hypot(...g);
+      if ((row.owner.type === "length" || row.owner.type === "distance") && norm < 1e-8) {
+        const [a, b, c, d] = row.indices;
+        if (roots[a] !== roots[c] || roots[b] !== roots[d])
+          throw new SolveError("unresolved", owners, "Singular distance at a locked projection. Offset an endpoint first.");
+      }
       const rhs = -error - dot(g, delta);
       for (let pass = 0; pass < 2; pass++) for (const q of basis) project(g, q, -dot(g, q));
       const pivot = Math.hypot(...g);
@@ -79,6 +89,7 @@ function solveBlock(rows: Equation[], roots: number[], offset: number[], x: numb
       rank: basis.length, dependent, step,
       locked: variables.filter((_, j) => basis.reduce((s, q) => s + q[j] ** 2, 0) >= 1 - 1e-12),
     };
+    if (step === 40) break;
     const prev = variables.map(i => x[i]);
     let improved = false;
     for (let scale = 1; scale >= 1 / 1024; scale /= 2) {
@@ -108,13 +119,33 @@ export function solve(input: Entity[], requested: Constraint[], drives: Entity[]
   const n = model.values.length, groups = new Groups(n + 1);
   const redundant = new Set<string>();
   const nonlinear: Equation[] = [], linear: Equation[] = [];
-  function related(i: number) {
-    const root = groups.root(i);
-    return [...new Set(linear.filter(row => row.indices.some(k => groups.root(k) === root)).map(r => r.owner))];
+  // Walk the actual references, not the shared constant node. Otherwise every
+  // fixed coordinate in an unrelated profile would be blamed for a conflict.
+  function related(...seeds: number[]) {
+    const graph = new Map<number, Equation[]>();
+    for (const row of linear) for (const i of row.indices) {
+      if (!graph.has(i)) graph.set(i, []);
+      graph.get(i)!.push(row);
+    }
+    const seen = new Set<Equation>(), queue = new Set(seeds);
+    for (const i of queue) for (const row of graph.get(i) ?? []) {
+      if (seen.has(row)) continue;
+      seen.add(row);
+      for (const j of row.indices) queue.add(j);
+    }
+    return [...new Set([...seen].map(row => row.owner))];
   }
+  const directions = new Map<string, Constraint>();
   for (const c of constraints) {
     const rows = model.compile(c);
     if ("value" in c && c.value === null) continue;
+    if (c.type === "parallel" || c.type === "perpendicular") {
+      const key = c.refs.map(r => r.entity).sort().join(":");
+      const prior = directions.get(key);
+      if (prior && c.type !== prior.type)
+        throw new SolveError("conflict", [prior, c], "Two lines cannot be both parallel and perpendicular.");
+      directions.set(key, c);
+    }
     for (const row of rows) {
       if (row.delta === undefined) { nonlinear.push(row); continue; }
       const [i, j = n] = row.indices;
@@ -158,6 +189,13 @@ export function solve(input: Entity[], requested: Constraint[], drives: Entity[]
     x[r] += (v - x[r]) / ++count[r];
   });
   x[fixed] = -groups.offset[n];
+  for (const e of entities) {
+    if (e.kind !== "line" && e.kind !== "arc") continue;
+    const i = model.offsets.get(e.id)!;
+    if (roots[i] === roots[i + 2] && roots[i + 1] === roots[i + 3] &&
+      Math.hypot(groups.offset[i] - groups.offset[i + 2], groups.offset[i + 1] - groups.offset[i + 3]) <= EPS)
+      throw new SolveError("conflict", related(i, i + 1), "These positions collapse an edge to zero length.");
+  }
   // Partition after elimination. Sharing a constant does not couple two solves.
   const islands = new Groups(n + 1);
   const blocks = new Map<number, Equation[]>();
@@ -174,7 +212,15 @@ export function solve(input: Entity[], requested: Constraint[], drives: Entity[]
   const locked = new Set([fixed]);
   let dof = new Set([...roots, fixed]).size - 1, iterations = 0;
   for (const rows of blocks.values()) {
-    const block = solveBlock(rows, roots, groups.offset, x, fixed);
+    let block;
+    try { block = solveBlock(rows, roots, groups.offset, x, fixed); }
+    catch (error) {
+      if (error instanceof SolveError) {
+        const involved = related(...rows.flatMap(row => row.indices));
+        error.implicated = [...new Set([...involved, ...error.implicated])];
+      }
+      throw error;
+    }
     dof -= block.rank;
     iterations = Math.max(iterations, block.step);
     block.locked.forEach(r => locked.add(r));

@@ -1,3 +1,4 @@
+import { checkSolution } from "./equations";
 import {
   EPS, add, angle, arc, distance, entitySchema, polar, sketchSchema, subtract, tau,
   type Entity, type Sketch, type XY,
@@ -118,6 +119,7 @@ export type Draft = { steps: Sketch[]; index: number };
 export const active = (draft: Draft) => draft.steps[draft.index];
 export function record(draft: Draft, next: Sketch): Draft {
   const valid = sketchSchema.parse(next);
+  checkSolution(valid.entities, valid.constraints);
   const steps = [...draft.steps.slice(0, draft.index + 1), valid].slice(-80);
   return { steps, index: steps.length - 1 };
 }

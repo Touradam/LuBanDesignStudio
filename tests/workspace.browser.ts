@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
-import { current, decode, legacyKey, storageKey } from "../lib/model";
-import { sample } from "../lib/sample";
+import { commit, current, decode, encode, legacyKey, phaseTwoKey, putSketch, storageKey } from "../lib/model";
+import { blank, sample } from "../lib/sample";
+import { fixture } from "./solver.bench";
 
 const url = `http://127.0.0.1:${Number(process.argv[2] ?? 3000)}`;
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-swiftshader"] });
@@ -172,6 +173,17 @@ async function parametric() {
   await click("Apply constraint"); await wait("Under-constrained · 2 DoF");
   await click("Dimension"); await click("Place dimension"); await place(130, 60);
   await wait("Under-constrained · 1 DoF");
+  await click("3. line");
+  await page.locator(".sketch-tools").getByRole("button", { name: "Move", exact: true }).click();
+  await place(-180, 0);
+  const rect = await sheet.boundingBox();
+  assert.ok(rect);
+  await page.mouse.move(rect.x + rect.width / 2 - 180, rect.y + rect.height / 2 - 40);
+  await sheet.locator(".preview-ink").nth(2).waitFor();
+  await page.mouse.click(rect.x + rect.width / 2 - 180, rect.y + rect.height / 2 - 40);
+  await page.locator(".sheet.select").waitFor();
+  await wait("1 closed"); await click("Undo sketch edit");
+  await wait("Under-constrained · 1 DoF");
   await click("2. line"); await click("Dimension"); await click("Place dimension"); await place(-60, -95);
   await wait("Fully constrained · 0 DoF");
   await click("1. line"); await click("Dimension");
@@ -226,9 +238,76 @@ async function parametric() {
   await edit("150 mm", 120); await wait("(120 mm)");
   await click("Undo sketch edit"); await wait("(150 mm)");
   await click("Redo sketch edit"); await wait("(120 mm)");
+  await label("120 mm").dblclick();
+  await page.getByRole("dialog").getByLabel("Reference only").check();
+  await click("Update dimension"); await wait("Under-constrained · 1 DoF");
+  await click("Undo sketch edit"); await wait("Fully constrained · 0 DoF");
+  await click("Show entity list"); await click("1. line"); await click("Remove Line length");
+  await wait("Under-constrained · 1 DoF"); await click("Undo sketch edit"); await wait("Fully constrained · 0 DoF");
   await click("Cancel");
   assert.deepEqual(await saved(), doc);
   console.log("Parametric: fixed rectangle and circle, live reference, label drag, conflicts, history and native reopen passed");
+  await page.close();
+}
+
+async function legacySketch() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, saved, wait, fill } = controls(page);
+  const starter = blank();
+  const project = putSketch(current(starter), { ...fixture(10, true, false), id: "old", name: "Legacy",
+    constraints: [], visible: true, archived: false, plane: "XZ" });
+  const expected = commit(starter, "Original", project);
+  const text = JSON.stringify({ ...expected, format: "luban/2" }, (k, v) => k === "constraints" ? undefined : v);
+  await page.addInitScript(({ key, text }) => localStorage.setItem(key, text), { key: phaseTwoKey, text });
+  await page.goto(url);
+  await wait("Saved locally");
+  assert.deepEqual(await saved(), expected);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), phaseTwoKey), text);
+  await click("Edit Legacy"); await wait("Under-constrained · 40 DoF");
+  await page.getByLabel("Auto constraints").uncheck();
+  await click("Rectangle");
+  await fill("Width", 60); await fill("Height", 45);
+  await click("Add rectangle"); await wait("Under-constrained · 56 DoF");
+  await click("Undo sketch edit"); await wait("Under-constrained · 40 DoF");
+  await click("Cancel");
+  assert.deepEqual(await saved(), expected);
+  console.log("v2: preserved autosave, unconstrained legacy edits and auto-constraint opt-out passed");
+  await page.close();
+}
+
+async function responsiveness() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, wait } = controls(page);
+  await page.goto(url);
+  for (const count of [10, 50, 100, 250, 500]) for (const connected of [false, true]) {
+    const base = blank();
+    const project = putSketch(current(base), { ...fixture(count, connected, false), id: "bench", name: "Benchmark",
+      visible: true, archived: false, plane: "XY" });
+    const text = encode(commit(base, "Benchmark", project));
+    await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: storageKey, text });
+    await page.reload();
+    await click("Edit Benchmark");
+    await wait(connected ? "Fully constrained · 0 DoF" : `Under-constrained · ${3 * count} DoF`);
+    await click("Show entity list"); await click("1. line"); await click("Edit Line length");
+    await page.getByRole("dialog").getByLabel("Dimension value").fill("7");
+    await page.evaluate(() => {
+      const dialog = document.querySelector("dialog[open]")!;
+      dialog.addEventListener("submit", () => performance.mark("submit"), { once: true });
+      const observer = new MutationObserver(() => {
+        if (!dialog.isConnected) {
+          observer.disconnect();
+          requestAnimationFrame(() => requestAnimationFrame(() => performance.mark("paint")));
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    await click("Update dimension");
+    await page.waitForFunction(() => performance.getEntriesByName("paint").length > 0);
+    const elapsed = await page.evaluate(() => performance.measure("edit", "submit", "paint").duration);
+    assert.equal(await page.getByLabel("Length", { exact: true }).inputValue(), "7");
+    console.log(`Chrome submit to second frame: ${count} ${connected ? "chain" : "simple"} ${elapsed.toFixed(1)} ms`);
+    await click("Cancel");
+  }
   await page.close();
 }
 
@@ -286,6 +365,8 @@ try {
   await page.close();
   await compact(820, 1024, "XZ");
   await compact(960, 640, "YZ");
+  await legacySketch();
   await recovery();
+  if (process.env.SOLVER_BENCH) await responsiveness();
   assert.deepEqual(errors, []);
 } finally { await browser.close(); }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { anchorPoint, layout, measureDimension } from "../../lib/equations";
 import { add, angle, cross, distance, polar, subtract, type Entity, type XY } from "../../lib/sketch";
 import type { Constraint, Dimension } from "../../lib/constraint-schema";
@@ -56,7 +56,7 @@ function leaders(d: Dimension, items: Map<string, Entity>, value: number, view: 
 }
 
 type Props = View & { s: Session; e: Editor; cursor: XY };
-export function Annotations({ s, e, cursor, ...view }: Props) {
+export const Annotations = memo(function Annotations({ s, e, cursor, ...view }: Props) {
   const [drag, move] = useState<{ id: string; start: XY; label: XY }>();
   const items = useMemo(() => new Map(s.sketch.entities.map(item => [item.id, item])), [s.sketch.entities]);
   const model = useMemo(() => layout(s.sketch.entities), [s.sketch.entities]);
@@ -122,4 +122,4 @@ export function Annotations({ s, e, cursor, ...view }: Props) {
     {s.sketch.constraints.map(annotation)}
     {s.placing && annotation(s.placing)}
   </g>;
-}
+});

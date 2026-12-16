@@ -28,13 +28,14 @@ export function useSketch(original: Sketch) {
   const [gridSnap, setGridSnap] = useState(true);
   const [pins, setPins] = useState<XY[]>([]);
   const [auto, setAuto] = useState(true);
-  const [symbols, setSymbols] = useState(true);
-  const [dimensions, setDimensions] = useState(true);
+  const [symbols, setSymbols] = useState(original.constraints.length <= 150);
+  const [dimensions, setDimensions] = useState(original.constraints.filter(c => "value" in c).length <= 100);
   const [placing, setPlacing] = useState<Dimension>();
   const [editing, setEditing] = useState<Dimension>();
   const [chain, setChain] = useState<Entity>();
   const solver = useSolver();
-  const { error, warn, busy, latest, request } = solver;
+  const { error, warn, busy, request } = solver;
+  const latest = solver.latest?.sketch === sketch ? solver.latest : undefined;
   const inspect = useEffectEvent(() => request({ sketch: original, preserve: true }));
   useEffect(() => { inspect(); }, [original]);
   const selected = picked.map(id => sketch.entities.find(e => e.id === id)!);
@@ -42,8 +43,10 @@ export function useSketch(original: Sketch) {
   function change(next: Sketch, options: { drives?: Entity[]; rigid?: boolean; preserve?: boolean } = {}, done?: () => void) {
     if (busy) return;
     request({ sketch: next, ...options }, valid => {
-      setHistory(record(history, valid));
+      const next = record(history, valid);
+      setHistory(next);
       done?.();
+      return active(next);
     });
   }
   function attempt(work: () => void) {
@@ -137,11 +140,11 @@ export function useSketch(original: Sketch) {
   }
   useEffect(() => {
     function handle(event: KeyboardEvent) {
-      if (editing) return;
       if (busy) {
         if (event.key === "Escape") solver.cancel();
         return;
       }
+      if (editing) return;
       if (event.key === "Escape") {
         if (pins.length) { setPins([]); setChain(undefined); warn(""); }
         else { choose("select"); select([]); }
@@ -165,7 +168,7 @@ export function useSketch(original: Sketch) {
     return () => window.removeEventListener("keydown", handle);
   });
   return {
-    sketch, history, report: latest?.report, analysis: latest?.analysis, tool, pins, picked, selected, targets, multi, setMulti, choose, revise, remove,
+    sketch, history, report: latest?.report ?? (error ? null : undefined), analysis: latest?.analysis, tool, pins, picked, selected, targets, multi, setMulti, choose, revise, remove,
     busy, auto, setAuto, symbols, setSymbols, dimensions, setDimensions, placing, setPlacing, editing, setEditing,
     applyRule, removeRule, highlight, implicated: solver.implicated,
     error, warn, grid, setGrid, snapping, setSnapping, gridSnap, setGridSnap, construction, toggleConstruction,

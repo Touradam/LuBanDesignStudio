@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Focus, Grid2X2, Layers, Magnet, Minus, Plus } from "lucide-react";
 import { draw, samples, snap } from "../../lib/drawing";
 import { arc, distance, subtract, type Entity, type XY } from "../../lib/sketch";
@@ -85,10 +85,11 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
     recenter(focus.map((n, i) => n - (n - center[i]) * zoom / z) as XY);
     scale(z);
   }
-  function coords(x: number, y: number): XY {
+  const coords = useCallback((x: number, y: number): XY => {
     const rect = root.current!.getBoundingClientRect();
     return [(x - rect.left - x0) / zoom, (y0 - y + rect.top) / zoom];
-  }
+  }, [x0, y0, zoom]);
+  const screen = useCallback(([x, y]: XY): XY => [x0 + x * zoom, y0 - y * zoom], [x0, y0, zoom]);
   function locate(ev: PointerEvent<SVGSVGElement>) {
     const raw = coords(ev.clientX, ev.clientY);
     return !s.snapping || ev.altKey || s.tool === "select" || s.tool === "pan" || s.tool === "dimension"
@@ -155,8 +156,7 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
           {s.pins.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={4 / zoom} fill="#ee651f" />)}
         </g>
       </g>
-      <Annotations s={s} e={e} coords={coords} zoom={zoom} cursor={cursor.point}
-        screen={([x, y]) => [x0 + x * zoom, y0 - y * zoom]} />
+      <Annotations s={s} e={e} coords={coords} zoom={zoom} cursor={s.placing ? cursor.point : zero} screen={screen} />
       {cursor.label && <rect x={sx - 5} y={sy - 5} width="10" height="10" stroke="#f46120" strokeWidth="2" fill="none" pointerEvents="none" />}
     </svg>
     {(cursor.label || hint || movement && !movement.items) && <div className="snap-hint" style={{ left: Math.max(0, Math.min(width - 150, sx + 14)), top: Math.max(8, sy - 38) }}>

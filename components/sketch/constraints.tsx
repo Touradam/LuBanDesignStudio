@@ -55,8 +55,8 @@ export function caption(d: Dimension, value: number, e: Editor) {
   const text = `${prefix}${+n.toPrecision(8)}${d.type === "angle" ? "°" : ` ${e.units}`}`;
   return d.value === null ? `(${text})` : text;
 }
-function Value({ s, e, d, submit }: Props & { d: Dimension; submit: (value: Dimension) => void }) {
-  const [reference, ref] = useState(!!s.editing && d.value === null);
+function Value({ s, e, d, submit, editing = false }: Props & { d: Dimension; submit: (value: Dimension) => void; editing?: boolean }) {
+  const [reference, ref] = useState(editing && d.value === null);
   const measured = measureDimension(d, layout(s.sketch.entities));
   const initial = d.value ?? measured;
   return <form className="dimension-fields" onSubmit={ev => {
@@ -69,7 +69,7 @@ function Value({ s, e, d, submit }: Props & { d: Dimension; submit: (value: Dime
       <label>Target ({d.type === "angle" ? "°" : e.units})
         <input aria-label="Dimension value" name="value" required type="number" step="any" defaultValue={initial / unit(d, e)} />
       </label>}
-    <Button variant="default" disabled={s.busy} type="submit">{s.editing ? "Update dimension" : "Place dimension"}</Button>
+    <Button variant="default" disabled={s.busy} type="submit">{editing ? "Update dimension" : "Place dimension"}</Button>
   </form>;
 }
 export function DimensionEditor({ s, e, d }: Props & { d: Dimension }) {
@@ -86,7 +86,7 @@ export function DimensionEditor({ s, e, d }: Props & { d: Dimension }) {
       <Button disabled={s.busy} onClick={() => { s.setEditing(undefined); s.warn(""); }}>Close</Button>
     </div>
     <div className="section">
-      <Value s={s} e={e} d={d} submit={updated => s.applyRule(updated)} />
+      <Value s={s} e={e} d={d} editing submit={updated => s.applyRule(updated)} />
       {s.error && <p role="alert" className="issue mt-2">{s.error}</p>}
     </div>
   </dialog>;
@@ -97,7 +97,7 @@ function Composer({ s, e }: Props) {
   const choices = options(s.selected, keys, s.tool === "dimension");
   const c = choices[index];
   if (!c) return <p className="hint">Select a second point, endpoint or center with Shift or Multi-select.</p>;
-  return <div className="composer">
+  return <div className="composer" onChange={() => { if (s.placing) s.setPlacing(undefined); }}>
     <select aria-label="Relationship" value={index} onChange={ev => pick(+ev.target.value)}>
       {choices.map((option, i) => <option key={option.type} value={i}>{titles[option.type]}</option>)}
     </select>
@@ -116,7 +116,9 @@ function Composer({ s, e }: Props) {
 
 export function Constraints({ s, e }: Props) {
   const { sketch, picked, analysis } = s;
+  const [expanded, expand] = useState(false);
   const model = layout(sketch.entities);
+  const indices = new Map(sketch.entities.map((item, index) => [item.id, index + 1]));
   const relevant = sketch.constraints.filter(c => !picked.length || c.refs.some(r => picked.includes(r.entity)));
   return <div className="section relations">
     <h3>{s.tool === "dimension" ? "Dimension" : "Constraints"}<small>{sketch.constraints.length} total</small></h3>
@@ -127,12 +129,14 @@ export function Constraints({ s, e }: Props) {
     <p className="hint">New rectangle edges and connected polylines only. Snaps are temporary.</p>
     <label><input type="checkbox" checked={s.symbols} onChange={() => s.setSymbols(!s.symbols)} /> Constraint symbols</label>
     <label><input type="checkbox" checked={s.dimensions} onChange={() => s.setDimensions(!s.dimensions)} /> Dimension labels</label>
-    {!!relevant.length && <details open={!!picked.length}>
+    {!!relevant.length && <details open={!!picked.length || expanded} onToggle={event => {
+      if (!picked.length) expand(event.currentTarget.open);
+    }}>
       <summary>{picked.length ? "Attached" : "All relationships"} ({relevant.length})</summary>
-      {relevant.map(c => <div key={c.id} className={`rule ${s.implicated.some(r => r.id === c.id) ? "implicated" : ""}`}>
+      {(picked.length > 0 || expanded) && relevant.map(c => <div key={c.id} className={`rule ${s.implicated.some(r => r.id === c.id) ? "implicated" : ""}`}>
         <button title={`Highlight ${c.type} ${c.id}`} onClick={() => s.highlight(c)}>
           {titles[c.type]} {"value" in c && caption(c, measureDimension(c, model), e)}
-          <small>{c.refs.map(r => `#${sketch.entities.findIndex(item => item.id === r.entity) + 1}${"anchor" in r ? `.${r.anchor}` : ""}`).join(" · ")}
+          <small>{c.refs.map(r => `#${indices.get(r.entity)}${"anchor" in r ? `.${r.anchor}` : ""}`).join(" · ")}
             {analysis?.redundant.includes(c.id) && " · dependent"}</small>
         </button>
         {"value" in c && <button aria-label={`Edit ${titles[c.type]}`} onClick={() => { s.warn(""); s.setEditing(c); }}>Edit</button>}

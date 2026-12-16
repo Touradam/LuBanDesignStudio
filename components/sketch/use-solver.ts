@@ -22,7 +22,7 @@ export function useSolver() {
     worker.current = null;
   }
   useEffect(() => stop, []);
-  function request(candidate: Candidate, accept?: (next: Sketch) => void) {
+  function request(candidate: Candidate, accept?: (next: Sketch) => Sketch) {
     const instance = worker.current ??= start();
     const token = ++seq.current;
     window.clearTimeout(timer.current);
@@ -39,9 +39,10 @@ export function useSolver() {
       pending(false);
       if (data.error) { warn(data.error, data.implicated); return; }
       const result: Settled = data.result;
-      accept?.(result.sketch);
-      show({ ...result, sketch: accept ? result.sketch : candidate.sketch });
-      warn("");
+      try {
+        show({ ...result, sketch: accept ? accept(result.sketch) : candidate.sketch });
+        warn("");
+      } catch { failed("The result failed validation. Previous geometry retained."); }
     };
     instance.postMessage({ token, candidate });
   }
@@ -55,16 +56,29 @@ export function useMovement(sketch: Sketch, picked: string[], dx: number, dy: nu
   useEffect(() => {
     if (!enabled) return;
     const worker = start();
-    let pending: XY | undefined, next: XY | undefined, token = 0;
+    let pending: XY | undefined, next: XY | undefined, token = 0, timer = 0;
+    const stop = () => {
+      window.clearTimeout(timer);
+      worker.terminate();
+      channel.current = null;
+    };
+    const fail = () => {
+      const delta = next ?? pending;
+      if (delta) show({ sketch, picked, delta });
+      stop();
+    };
+    worker.onerror = fail;
     const send = (p: XY) => {
       if (pending) { next = p; return; }
       pending = p;
+      timer = window.setTimeout(fail, 5000);
       const drives = sketch.entities.filter(e => picked.includes(e.id)).map(e => translate(e, p));
       worker.postMessage({ token: ++token, preview: true, candidate: { sketch, drives } });
     };
     channel.current = { send };
     worker.onmessage = ({ data }) => {
       if (!pending || token !== data.token) return;
+      window.clearTimeout(timer);
       const delta = pending;
       pending = undefined;
       if (next) { const p = next; next = undefined; send(p); return; }
@@ -72,7 +86,7 @@ export function useMovement(sketch: Sketch, picked: string[], dx: number, dy: nu
         JSON.stringify(e) !== JSON.stringify(sketch.entities[i]));
       show({ sketch, picked, delta, items });
     };
-    return () => { channel.current = null; worker.terminate(); };
+    return stop;
   }, [sketch, picked, enabled]);
   useEffect(() => { if (enabled) channel.current?.send([dx, dy]); }, [sketch, picked, enabled, dx, dy]);
   return enabled && preview?.sketch === sketch && preview.picked === picked &&
