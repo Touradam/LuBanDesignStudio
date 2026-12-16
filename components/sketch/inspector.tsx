@@ -36,7 +36,7 @@ function Placement({ session: s, editor: e }: Props) {
     <div className="entry-fields">
       {[u, v, ...sizes].map((label, i) => {
         const title = i >= 2 ? label : `${mode === "move" ? "Δ" : mode === "circle" || mode === "center" ? "Center " : ""}${label}`;
-        return <label key={label}>{title}{label === "Angle" ? " (°)" : ""}
+        return <label key={i < 2 ? `${label}:${s.pins.join()}` : label}>{title}{label === "Angle" ? " (°)" : ""}
           <input name={label} aria-label={title} type="number" required step="any"
             defaultValue={i < 2 ? (anchor ? origin[i] / e.factor : 0) : label === "Angle" ? 0 : undefined} />
         </label>;
@@ -83,7 +83,7 @@ export function SketchInspector({ session: s, editor: e }: Props) {
       <span className="plane-tag">{s.sketch.plane}</span>
     </div>
     <div className="panel-scroll">
-      {(isDrawing(s.tool) || s.tool === "move") && <Placement key={`${s.tool}:${s.pins.join()}:${e.units}`} session={s} editor={e} />}
+      {(isDrawing(s.tool) || s.tool === "move") && <Placement key={`${s.tool}:${e.units}`} session={s} editor={e} />}
       {s.selected.length > 0 && <div className="section">
         <h3>{entity ? `Selected ${entity.kind}` : `${s.selected.length} selected`}</h3>
         <div className="flex gap-2">

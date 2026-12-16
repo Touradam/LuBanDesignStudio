@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Focus, Grid2X2, Layers, Magnet, Minus, Plus } from "lucide-react";
 import { draw, samples, snap, translate } from "../../lib/drawing";
 import { arc, distance, subtract, type Entity, type XY } from "../../lib/sketch";
@@ -13,7 +13,7 @@ function path(e: Exclude<Entity, { kind: "circle" | "point" }>) {
   const { radius, sweep } = arc(e.a, e.through, e.b);
   return `M${e.a} A${radius},${radius} 0 ${Math.abs(sweep) > Math.PI ? 1 : 0} ${sweep > 0 ? 1 : 0} ${e.b}`;
 }
-function Ink({ item: e, zoom, state }: { item: Entity; zoom: number; state: string }) {
+const Ink = memo(function Ink({ item: e, zoom, state }: { item: Entity; zoom: number; state: string }) {
   const shape = e.kind === "point" ? <circle cx={e.at[0]} cy={e.at[1]} r={3 / zoom} />
     : e.kind === "circle" ? <circle cx={e.center[0]} cy={e.center[1]} r={e.radius} /> : <path d={path(e)} />;
   const marks = e.kind === "circle" ? [e.center] : e.kind === "point" ? [] : [e.a, e.b];
@@ -21,7 +21,7 @@ function Ink({ item: e, zoom, state }: { item: Entity; zoom: number; state: stri
     <g className="hit-target">{shape}</g><g className="stroke">{shape}</g>
     {marks.map(([x, y], i) => <circle className="endpoint" key={i} cx={x} cy={y} r={2.6 / zoom} />)}
   </g>;
-}
+});
 function preview(s: Session, p: XY): Entity[] {
   if (!s.pins.length) return [];
   if (s.tool === "move") return s.selected.map(e => translate(e, subtract(p, s.pins[0])));
@@ -127,6 +127,7 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
       <ProjectionLayer editor={e} plane={plane} zoom={zoom} center={center} />
     </GraphicsBoundary>}
     <svg aria-label={`${plane} sketch plane`} className={`sheet ${s.tool}`} onContextMenu={ev => ev.preventDefault()}
+      onPointerLeave={() => track({ point: cursor.point, label: "" })}
       onPointerDown={down} onPointerMove={motion} onLostPointerCapture={() => { pan.current = null; }}
       onWheel={ev => zoomBy(Math.exp(-ev.deltaY * 0.0014), coords(ev.clientX, ev.clientY))}>
       <defs>
