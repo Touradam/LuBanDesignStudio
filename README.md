@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phases 2.0 and 2.1: standalone, single-user solid modeling and analytic sketch workspace. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
+Phase 2.2: standalone, single-user solid modeling and parametric sketch workspace. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
 
 ## Run locally
 
@@ -24,15 +24,27 @@ Use Node 22.13+ (tested with Node 24), npm and a recent WebGL 2 browser with WAS
 6. Choose **Select**, then click a stroke or use **Show entity list**. Edit a coordinate, radius or line length. Use Shift-click or Multi-select and **Move** to pick a base and destination or enter signed offsets. **Delete** removes selected entities from the draft. Undo/redo applies to the draft until Finish writes one document revision. **Cancel** discards the whole draft, including renames. Drafts are not autosaved.
 7. **Download** a `.luban` file. Use **Open** or drag it into the modeling workspace. Reopen the sketch to verify its dimensions. **Regeneration order** in the explorer shows current features; the bottom timeline restores entire document snapshots.
 
-Sketch shortcuts: V select, P point, L line, W polyline, R rectangle, B center rectangle, C circle, A arc (start, through, end), X construction, M move, H pan, G grid, Ctrl+Z/Y undo/redo. Scroll to zoom, right-drag to pan. The inspector and zoom controls also support touch. Hide the inspector using the top-right panel button when space is limited. Alt temporarily bypasses snapping. Snapping and axis inference do not create persistent constraints. Editing one line does not move its neighbors. Angles are in degrees counterclockwise from local horizontal.
+Sketch shortcuts: V select, D dimension, P point, L line, W polyline, R rectangle, B center rectangle, C circle, A arc (start, through, end), X construction, M move, H pan, G grid, Ctrl+Z/Y undo/redo. Scroll to zoom, right-drag to pan. The inspector and zoom controls also support touch. Hide the inspector using the top-right panel button when space is limited. Alt temporarily bypasses snapping. Snapping and axis inference do not create persistent constraints.
+
+## Drive a rectangle
+
+1. Create a new XY sketch in mm. Leave **Auto constraints** on. Choose **Rectangle**, X = 0, Y = 0, Width = 100, Height = 60. Add it. The four edges have shared corners and horizontal/vertical rules, leaving 4 degrees of freedom (DoF). Precision inputs set initial sizes, not driving dimensions.
+2. Choose **Select** and pick the bottom edge (or **Show entity list** > **1. line**). Choose **Fixed point**, **Start (A)**, then **Apply constraint**. This pins the current start at the origin. Expect 2 DoF.
+3. With the bottom edge selected, choose **Dimension**. Keep **Line length** at 100, click **Place dimension**, then click below the edge. Repeat for the right edge (**2. line**) with 60. Expect **Fully constrained · 0 DoF**.
+4. Double-click the 100 mm label, type 150 and **Update dimension**. Use **Fit sketch** if the right edge moves off screen. The profile remains closed at 150 × 60 mm (9,000 mm²). Drag a label to reposition it without moving the geometry. On touch screens use **Edit** under Attached. Undo/redo and finish, then download and reopen the project.
+5. For a live measurement, dimension the bottom edge again using **Horizontal distance** and **Reference only**. Parenthesized labels follow edits without locking geometry. Try an incompatible driving length instead: the old geometry remains, affected entities are highlighted, and you can revise the value or press Esc.
+
+To constrain a circle, select it, fix its center, then dimension its radius or diameter. Select two entities in order using Shift or Multi-select for pairs. Anchor menus distinguish A, B, point and circle center. Horizontal/vertical distances are signed second minus first; single-edge distances use A to B. Drawing angles start at local horizontal; dimension angles go from the first directed line to the second, counterclockwise positive, ±180°. **Move** attempts the exact requested translation of selected entities and adapts connected geometry or refuses the move. Remove an attached rule with its × button. Removing an entity with attached rules requires confirmation.
+
+Automatic rules apply only to newly created rectangles and consecutive polyline segments. Center rectangles additionally lock the picked center. Disable **Auto constraints** before drawing for independent geometry. Solid dark endpoint dots distinguish fully constrained entities; dashed magenta highlights a failed constraint group. Boundary colors still describe profiles, not remaining freedom. Large sketches open with symbols hidden above 150 relationships or labels hidden above 100 dimensions. Restore them in the inspector. Supported relations, tolerances and solver limits are in `docs/architecture.md`.
 
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
 
-`luban/2` stores editable recipes, sketches, feature references, placement, appearance and up to 32 snapshots. This is not a manufacturing interchange file. Old `luban/1` files are read via explicit migration. The original browser key is left intact. Phase 1 cannot open v2 files. On a rejected local save use **Recover original** in the warning or project menu to download the untouched data. If the browser cannot store a backup or another tab changed the active save, download your current work before reloading. A recovery copy of rejected v2 data is stored under `luban:recovery:<uuid>` before the damaged slot can be replaced.
+`luban/3` stores editable recipes, sketches, constraints, dimensions, label positions, feature references, placement, appearance and up to 32 snapshots. This is not a manufacturing interchange file. `luban/1` and `luban/2` migrate explicitly. Legacy geometry gains no inferred constraints. Earlier browser slots remain intact; earlier versions cannot open v3. On a rejected local save use **Recover original** in the warning or project menu to download the untouched data. If the browser cannot store a backup or another tab changed the active save, download your current work before reloading. A recovery copy of rejected v3 data is stored under `luban:recovery:<uuid>` before the damaged slot can be replaced.
 
-Limits: 80 bodies, 32 sketches including archives, 500 entities per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
+Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
 ## Milestones and verification
 
@@ -43,4 +55,4 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities per sketch, 80 d
 
 ## Next milestone
 
-Phase 2.2 (not started) is persistent dimensions and constraints. **2D** remains an inspection view; **Create Sketch** enters drawing mode. No sketch-to-solid extrusion, general booleans, topology selection, manufacturing validation or exchange formats are implemented in this milestone. Material presets are visual only. See `docs/architecture.md` for the data contract, profile limits and planned hosted services.
+Phase 2.3 has not started. **2D** remains an inspection view; **Create Sketch** enters drawing mode. No sketch-to-solid extrusion, general booleans, topology selection, manufacturing validation or exchange formats are implemented in this milestone. Material presets are visual only. See `docs/architecture.md` for the data contract, profile limits and planned hosted services.
