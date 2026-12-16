@@ -44,6 +44,9 @@ test("regeneration order is stable; cycles, missing and duplicate references are
   assert.throws(() => orderFeatures([a, { ...b, inputs: ["body:a"] }]), /Circular/);
   assert.throws(() => orderFeatures([b, b]), /Duplicate/);
   assert.throws(() => commit(doc, "Bad", { ...current(doc), features: [] }));
+  const project = structuredClone(current(doc));
+  project.features.find(f => f.kind === "body")!.inputs.push("plane:XY");
+  assert.throws(() => commit(doc, "Bad dependency", project), /primitive body/);
 });
 
 test("a failed kernel transaction cannot promote a candidate", async () => {

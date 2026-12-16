@@ -47,6 +47,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
     if (!expected) throw Error(`Missing source for ${featureId(f)}.`);
     if (new Set(f.inputs).size !== f.inputs.length) throw Error("Repeated feature input.");
     if (f.kind === "plane" && f.inputs.length) throw Error("Origin planes cannot have dependencies.");
+    if (f.kind === "body" && f.inputs.length) throw Error("A primitive body cannot consume other features.");
     if (f.kind === "sketch" && (f.inputs.length !== 1 || f.inputs[0] !== expected.inputs[0]))
       throw Error(`Wrong plane reference for ${featureId(f)}.`);
   }

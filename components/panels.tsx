@@ -8,6 +8,7 @@ import { bodyParameters, current, dimensions, finishes, type Material, type Part
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
+import { featureId, orderFeatures } from "../lib/features";
 
 export const icons = { Box, Cylinder, Sphere: CircleDot };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
@@ -83,6 +84,19 @@ export function Explorer({ editor: e, close, editSketch }: { editor: Editor; clo
         <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
       </div>)}
+      <details className="feature-order">
+        <summary>Regeneration order</summary>
+        <ol>
+          {orderFeatures(e.project.features).map(f => {
+            const name = f.kind === "plane" ? `${f.target} plane`
+              : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
+              : e.project.sketches.find(s => s.id === f.target)?.name;
+            return <li key={featureId(f)} title={featureId(f)}>
+              {name}{f.inputs.length > 0 && <small> · {f.inputs.join(", ")}</small>}
+            </li>;
+          })}
+        </ol>
+      </details>
     </div>
     <div className="panel-foot"><Layers3 size={15} />{e.project.parts.length} bodies
       <span className="ml-auto">{e.project.parts.filter(p => p.visible).length} visible</span></div>
