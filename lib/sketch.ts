@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { identifier } from "./constraint-schema";
 
-export const identifier = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
+export { identifier };
 export const planes = ["XY", "XZ", "YZ"] as const;
 export type Plane = typeof planes[number];
 export type XY = [number, number];
