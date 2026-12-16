@@ -1,0 +1,170 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ProjectRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+model User {
+  id            String          @id @default(uuid())
+  clerkId       String          @unique
+  memberships   ProjectMember[]
+  versions      DesignVersion[]
+  conversations AIConversation[]
+  events        AuditEvent[]
+}
+
+model DesignProject {
+  id            String           @id @default(uuid())
+  name          String
+  workspaceId   String?
+  revision      Int              @default(0)
+  archivedAt    DateTime?
+  members       ProjectMember[]
+  versions      DesignVersion[]
+  conversations AIConversation[]
+  events        AuditEvent[]
+
+  @@index([workspaceId])
+}
+
+model ProjectMember {
+  projectId String
+  userId    String
+  role      ProjectRole
+  project   DesignProject @relation(fields: [projectId], references: [id])
+  user      User          @relation(fields: [userId], references: [id])
+
+  @@id([projectId, userId])
+  @@index([userId])
+}
+
+model DesignVersion {
+  id          String                @id @default(uuid())
+  projectId   String
+  actorId     String
+  number      Int
+  manifestKey String
+  sha256      String
+  createdAt   DateTime              @default(now())
+  project     DesignProject         @relation(fields: [projectId], references: [id])
+  actor       User                  @relation(fields: [actorId], references: [id])
+  model       CADModel?
+  exports     ExportedFile[]
+  reports     ManufacturingReport[]
+  commands    AICommand[]
+
+  @@unique([projectId, number])
+}
+
+model CADModel {
+  versionId  String        @id
+  kernel     String
+  version    DesignVersion @relation(fields: [versionId], references: [id])
+  components Component[]
+}
+
+model Component {
+  modelId    String
+  stableId   String
+  parentId   String?
+  name       String
+  placement  Json
+  materialId String?
+  material   Material?   @relation(fields: [materialId], references: [id])
+  model      CADModel    @relation(fields: [modelId], references: [versionId])
+  parent     Component?  @relation("Assembly", fields: [modelId, parentId], references: [modelId, stableId], onDelete: NoAction, onUpdate: NoAction)
+  children   Component[] @relation("Assembly")
+  sketches   Sketch[]
+  features   Feature[]
+
+  @@id([modelId, stableId])
+}
+
+model Sketch {
+  modelId     String
+  componentId String
+  stableId    String
+  plane       Json
+  constraints Json
+  component   Component @relation(fields: [modelId, componentId], references: [modelId, stableId])
+
+  @@id([modelId, componentId, stableId])
+}
+
+model Feature {
+  modelId     String
+  componentId String
+  sequence    Int
+  operation   String
+  parameters  Json
+  component   Component @relation(fields: [modelId, componentId], references: [modelId, stableId])
+
+  @@id([modelId, componentId, sequence])
+}
+
+model Material {
+  id         String      @id @default(uuid())
+  name       String
+  grade      String
+  properties Json
+  components Component[]
+
+  @@unique([name, grade])
+}
+
+model AIConversation {
+  id        String        @id @default(uuid())
+  projectId String
+  userId    String
+  user      User          @relation(fields: [userId], references: [id])
+  project   DesignProject @relation(fields: [projectId], references: [id])
+  commands  AICommand[]
+}
+
+model AICommand {
+  id             String         @id @default(uuid())
+  conversationId String
+  baseRevision   Int
+  proposal       Json
+  status         String
+  resultId       String?
+  conversation   AIConversation @relation(fields: [conversationId], references: [id])
+  result         DesignVersion? @relation(fields: [resultId], references: [id])
+  createdAt      DateTime       @default(now())
+}
+
+model ExportedFile {
+  id        String        @id @default(uuid())
+  versionId String
+  format    String
+  objectKey String        @unique
+  sha256    String
+  version   DesignVersion @relation(fields: [versionId], references: [id])
+}
+
+model ManufacturingReport {
+  id         String        @id @default(uuid())
+  versionId  String
+  ruleSet    String
+  findings   Json
+  reviewedAt DateTime?
+  version    DesignVersion @relation(fields: [versionId], references: [id])
+}
+
+model AuditEvent {
+  id        String        @id @default(uuid())
+  actorId   String
+  projectId String
+  action    String
+  revision  Int
+  createdAt DateTime      @default(now())
+  actor     User          @relation(fields: [actorId], references: [id])
+  project   DesignProject @relation(fields: [projectId], references: [id])
+
+  @@index([projectId, createdAt])
+}
