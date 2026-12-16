@@ -1,0 +1,42 @@
+.extrusion-tree .sketch-row > button:first-child { height: 47px; text-align: left; }
+.extrusion-tree small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.feature-properties { overflow-wrap: anywhere; line-height: 1.8; }
+.extrusion-mode header strong { font-size: 16px; margin-right: 10px; }
+.extrusion-views { display: grid; flex: 1; min-width: 0; grid-template-columns: 42% 58%; }
+.extrusion-views section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.extrusion-views section + section { border-left: 1px solid var(--color-line); }
+.extrusion-views .panel-head { padding-inline: 18px; }
+.extrusion-options { position: static; width: clamp(265px, 22vw, 340px); border-left: 1px solid var(--color-line); box-shadow: none; }
+.extrusion-options label { display: grid; gap: 6px; font-weight: 550; margin-bottom: 14px; }
+.extrusion-options .control { width: 100%; min-width: 0; font-weight: 450; text-overflow: ellipsis; }
+.extrusion-options p { font-variant-numeric: tabular-nums; line-height: 1.7; overflow-wrap: anywhere; }
+.extrusion-options input[type=range] { width: 100%; accent-color: #df5b1d; margin: 0 0 16px; cursor: ew-resize; }
+.extent-mode { display: flex; gap: 6px; margin-bottom: 16px; }
+.extent-mode button { flex: 1; }
+.profile-map, .prism-preview { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.prism-preview { background: radial-gradient(ellipse at 50% 35%, #fcfdfe, #edf0f3); }
+.profile-map { background: radial-gradient(#d4dce5 0.8px, transparent 1px) 0 0 / 16px 16px #f9fbfd; }
+.profile-map > svg { width: 100%; height: calc(100% - 42px); }
+.profile-map path { fill: #dfebf8; stroke: #30689b; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.profile-map path[role=button] { cursor: pointer; }
+.profile-map [aria-pressed=true] { fill: #ffd9bf; stroke: #c64e12; stroke-width: 2.5; }
+.profile-map path[role=button]:hover { stroke-width: 3.5; stroke: #172b43; }
+.profile-map .guide { fill: none; stroke-dasharray: 6 5; stroke: #8852b8; }
+.profile-map .fault { fill: none; stroke: #b8293a; }
+.preview-caption { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); background: #fffffff0;
+  color: #48586a; font-size: 12px; border: 1px solid var(--color-line); border-radius: 8px; white-space: nowrap; padding: 6px 11px; pointer-events: none; }
+@media (max-width: 1040px) {
+  .extrusion-views { grid-template-columns: 1fr; grid-template-rows: 44% 56%; }
+  .extrusion-views .panel-head { height: 36px; border-top: 1px solid var(--color-line); }
+  .extrusion-options .section { padding: 13px; }
+  .preview-caption { bottom: 8px; font-size: 11px; padding: 4px 8px; }
+}
+@media (max-width: 660px) {
+  .extrusion-mode .workspace { flex-direction: column; overflow: auto; }
+  .extrusion-views { min-height: 340px; grid-template-columns: 1fr 1fr; grid-template-rows: 100%; }
+  .extrusion-views .panel-head { height: 54px; flex-wrap: wrap; }
+  .extrusion-options { width: 100%; }
+  .extrusion-mode .plane-tag { display: none; }
+  .preview-caption { white-space: normal; text-align: center; width: 92%; }
+  .tools button { width: clamp(36px, 11vw, 45px); font-size: 10px; }
+}

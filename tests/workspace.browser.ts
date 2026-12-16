@@ -3,6 +3,7 @@ import { chromium, type Page } from "playwright-core";
 import { commit, current, decode, encode, legacyKey, phaseTwoKey, putSketch, storageKey } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 import { fixture } from "./solver.bench";
+import { ownerOf } from "../lib/features";
 
 const url = `http://127.0.0.1:${Number(process.argv[2] ?? 3000)}`;
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-swiftshader"] });
@@ -23,6 +24,94 @@ function controls(page: Page) {
     await page.waitForFunction(() => Number(document.querySelector("svg.sheet > circle")?.getAttribute("cx")) > 0);
   };
   return { button, click, input, fill, wait, saved, create };
+}
+
+async function extrusion() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, button, fill, wait, input, saved, create } = controls(page);
+  await page.goto(url);
+  await page.locator(".loading").waitFor({ state: "hidden" });
+  await create("XY");
+  await click("Rectangle"); await fill("Width", 100); await fill("Height", 60);
+  await click("Add rectangle"); await wait("1 closed");
+  await click("Select"); await click("Show entity list"); await click("1. line");
+  await click("Apply constraint"); await wait("Under-constrained · 2 DoF");
+  const sheet = page.locator(".sheet");
+  const box = await sheet.boundingBox();
+  assert.ok(box);
+  await click("Dimension"); await click("Place dimension");
+  await sheet.click({ position: { x: box.width / 2 + 140, y: box.height / 2 + 65 } });
+  await wait("Under-constrained · 1 DoF");
+  await click("2. line"); await click("Dimension"); await click("Place dimension");
+  await sheet.click({ position: { x: box.width / 2 - 65, y: box.height / 2 - 90 } });
+  await wait("Fully constrained · 0 DoF");
+  await click("Circle"); await fill("Center X", -40); await fill("Radius", 10); await click("Add circle");
+  await wait("2 closed"); await click("Finish Sketch"); await button("Edit Sketch 1").waitFor();
+  const before = await saved();
+  await page.keyboard.press("e"); await wait("Choose a region to preview.");
+  await click("Cancel"); await button("Extrude").waitFor();
+  assert.deepEqual(await saved(), before);
+  await click("Extrude");
+  const profile = page.locator('.profile-map path[role=button]').filter({ hasText: "0 holes" });
+  await profile.nth(1).waitFor();
+  const widths = await profile.evaluateAll(paths => paths.map(p => p.getBoundingClientRect().width));
+  await profile.nth(widths[0] > widths[1] ? 0 : 1).click();
+  await wait("120,000 mm³");
+  await input("Feature name").fill("Mount plate");
+  await fill("Extrusion depth", 0);
+  await page.getByRole("alert").filter({ hasText: "positive" }).waitFor();
+  assert.ok(await button("Apply extrusion").isDisabled());
+  for (const value of [11, 12, 17, 20]) await fill("Extrusion depth", value);
+  await click("Symmetric"); await wait("120,000 mm³");
+  await click("One-sided"); await click("Reverse direction"); await wait("Normal −Z");
+  await click("Reverse direction"); await wait("Normal +Z"); await wait("120,000 mm³");
+  assert.deepEqual(await saved(), before);
+  const start = performance.now();
+  await click("Apply extrusion"); await button("Edit extrusion").waitFor();
+  await wait("120,000 mm³");
+  console.log(`Extrusion apply to inspector (including Playwright): ${Math.round(performance.now() - start)} ms`);
+  const created = await saved();
+  assert.equal(created.index, before.index + 1);
+  const output = current(created).parts.at(-1)!;
+  const feature = ownerOf(current(created).features, output.id)!;
+  assert.equal(feature.parameters.depth, 20);
+  assert.equal(current(created).sketches[0].visible, false);
+  await click("Edit source sketch");
+  const changeWidth = async (old: number, value: number) => {
+    await page.locator(".dim-label").getByText(`${old} mm`, { exact: true }).dblclick();
+    await page.getByRole("dialog").getByLabel("Dimension value").fill(String(value));
+    await click("Update dimension"); await wait(`${value} mm`);
+  };
+  await changeWidth(100, 150);
+  const finish = performance.now();
+  await click("Finish Sketch"); await wait("180,000 mm³");
+  console.log(`Driving edit finish to dependent volume (including Playwright): ${Math.round(performance.now() - finish)} ms`);
+  await click("Edit extrusion"); await fill("Extrusion depth", 30); await wait("270,000 mm³");
+  await click("Apply extrusion"); await button("Edit source sketch").waitFor(); await wait("270,000 mm³");
+  const resized = await saved();
+  assert.equal(ownerOf(current(resized).features, output.id)?.target, feature.target);
+  await click("Undo (Ctrl+Z)"); await wait("180,000 mm³");
+  await click("Redo (Ctrl+Y)"); await wait("270,000 mm³");
+  await click("Edit source sketch");
+  await click("Show entity list"); await click("1. line");
+  page.once("dialog", dialog => void dialog.accept());
+  await click("Remove"); await wait("1 open"); await click("Finish Sketch");
+  await page.getByRole("alert").filter({ hasText: "Mount plate" }).waitFor();
+  assert.deepEqual(await saved(), resized);
+  await click("Undo sketch edit"); await wait("2 closed");
+  await click("Finish Sketch"); await wait("270,000 mm³");
+  await click("Edit source sketch");
+  await click("Circle"); await fill("Center X", 50); await fill("Center Y", 30); await fill("Radius", 15);
+  await click("Add circle"); await wait("3 closed"); await click("Finish Sketch");
+  await click("Review profiles");
+  const select = page.getByRole("dialog").locator("select");
+  await select.selectOption({ value: `${feature.profile}|circle:${await page.locator(".ink.circle").last().getAttribute("data-entity")}` });
+  await click("Confirm and finish"); await button("Edit source sketch").waitFor();
+  const perforated = await saved();
+  assert.equal(ownerOf(current(perforated).features, output.id)?.profile.split("|").length, 2);
+  assert.equal(await page.locator(".canvas-error").count(), 0);
+  console.log("Extrusion: region picking, preview isolation, editable width/depth, draft recovery and explicit hole rebind passed");
+  await page.close();
 }
 
 async function desktop(page: Page) {
@@ -332,7 +421,7 @@ async function recovery() {
 
 async function compact(width: number, height: number, plane: string) {
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: true });
-  const { create, click, fill, wait, saved } = controls(page);
+  const { create, click, button, fill, wait, saved } = controls(page);
   await page.goto(url);
   await page.locator(".loading").waitFor({ state: "hidden" });
   await create(plane);
@@ -354,11 +443,17 @@ async function compact(width: number, height: number, plane: string) {
   assert.ok(await page.getByRole("button", { name: "Undo sketch edit" }).isDisabled());
   await click("Cancel");
   assert.equal(current(await saved()).sketches[0].plane, plane);
+  await click("Extrude"); await wait("132,000 mm³");
+  await button("Symmetric").tap(); await wait("132,000 mm³");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  await button("Apply extrusion").tap(); await button("Extrude").waitFor();
+  assert.equal(current(await saved()).parts.at(-1)?.shape.kind, "Extrusion");
   console.log(`${width}x${height}: ${plane} touch placement, finish, reopen and cancel passed`);
   await page.close();
 }
 
 try {
+  await extrusion();
   await parametric();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await desktop(page);

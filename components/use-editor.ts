@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
-import { ownerOf, type ExtrudeFeature } from "../lib/features";
+import { ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import type { Sketch } from "../lib/sketch";
 import {
@@ -180,8 +180,13 @@ export function useEditor() {
     preview, propose, approve: () => preview && apply(preview), cancel: () => setPreview(undefined),
     add, archive, update, download, importFile, save: () => save(state),
     recover: recovery === null ? undefined : () => downloadFile(recovery, "Recovered project"),
-    saveSketch: (sketch: Sketch, label: string, fit = false) =>
-      transact(() => commit(state.doc, label, putSketch(project, sketch)), { fit }),
+    saveSketch: (sketch: Sketch, label: string, fit = false, replacements?: Map<string, string>) =>
+      transact(() => {
+        const features = replacements ? project.features.map(f =>
+          f.kind === "extrude" && sourceId(f) === sketch.id && replacements.has(f.target)
+            ? { ...f, profile: replacements.get(f.target)! } : f) : project.features;
+        return commit(state.doc, label, putSketch({ ...project, features }, sketch));
+      }, { fit }),
     extrude: (feature: ExtrudeFeature, body: Part) =>
       transact(() => commit(state.doc, ownerOf(project.features, body.id) ? "Edit extrusion" : "Create extrusion",
         putExtrusion(project, feature, body)), { id: body.id, fit: true }),

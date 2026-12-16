@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
-  FolderOpen, Grid2X2, History, House, Layers, LoaderCircle, Magnet, Maximize, MousePointer2,
+  FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2,
   Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, Save, Undo2, X,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
@@ -12,9 +12,11 @@ import { Button } from "../components/ui/button";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
+import type { ExtrudeFeature } from "../lib/features";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
+const ExtrudeStudio = dynamic(() => import("../components/extrude/studio"), { ssr: false });
 const tools = [
   ["select", "Select", MousePointer2, "V"], ["translate", "Move", Move3D, "M"], ["rotate", "Rotate", Rotate3D, "R"],
 ] as const;
@@ -69,8 +71,15 @@ export default function Studio() {
   const help = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLDialogElement>(null);
   const [sketch, setSketch] = useState<Sketch>();
+  const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: ExtrudeFeature }>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview;
+  function start(initial = e.project.sketches.findLast(s => !s.archived), existing?: ExtrudeFeature) {
+    if (locked) return;
+    if (!initial) { e.setError("Create or restore a sketch with a closed boundary before extruding."); return; }
+    e.setError(""); setMenu(false);
+    setExtrusion({ initial, existing });
+  }
   function editSketch(item?: Sketch) {
     if (locked) return;
     e.setError("");
@@ -99,7 +108,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (sketch || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (sketch || extrusion || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -116,6 +125,7 @@ export default function Studio() {
         else if (key === "d") { if (e.part) void e.add(e.part.shape.kind, e.part); }
         else void e.go(e.doc.index + (key === "y" || event.shiftKey ? 1 : -1));
       } else if (key === "f") e.fit();
+      else if (key === "e" && !event.altKey) start();
       else if (key === "g") setGrid(v => !v);
       else if (key === "delete" && e.part) void e.archive(e.part);
       else {
@@ -125,11 +135,18 @@ export default function Studio() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [e, locked, sketch]);
+  });
 
+  if (extrusion) return <ExtrudeStudio editor={e} {...extrusion} close={applied => {
+    setExtrusion(undefined);
+    if (applied) {
+      setView("Perspective");
+      setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
+    } else e.setError("");
+  }} />;
   if (sketch) return <SketchStudio editor={e} initial={sketch} close={finished => {
     setSketch(undefined);
-    if (finished) { setView("Perspective"); if (window.innerWidth <= 1000) setLeft(false); }
+    if (finished) { setView("Perspective"); if (window.innerWidth <= 1000) { setLeft(false); setRight(false); } }
     else e.setError("");
   }} />;
   return <main onDragOver={event => { event.preventDefault(); if (!locked) setDrag(true); }}
@@ -179,7 +196,7 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} /></aside>}
       <section className="viewport" aria-label="Model viewport">
         <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} />
         <div className="rail">
@@ -199,6 +216,7 @@ export default function Studio() {
           {tools.map(([mode, name, Icon, key]) => <button key={name} title={`${name} (${key})`}
             data-active={e.tool === mode} onClick={() => tool(mode)}><Icon />{name}</button>)}
           <div className="divider" />
+          <button title="Extrude (E)" onClick={() => start()}><Layers3 />Extrude</button>
           {(Object.keys(primitives) as Shape["kind"][]).map(kind => {
             const Icon = icons[kind];
             return <button key={kind} title={`Add ${kind}`} onClick={() => void e.add(kind)}><Icon />{kind}</button>;
@@ -218,7 +236,7 @@ export default function Studio() {
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
-      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} /></aside>}
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} /></aside>}
     </div>
     <Timeline editor={e} />
     {e.error && <div className="notice" role="alert">{e.error}
@@ -246,7 +264,7 @@ export default function Studio() {
       <div className="section space-y-3">
         <p>Select the top cover and edit Width or Vent slots. Press Enter. Use the history strip to revisit a step. Editing there starts a new branch and discards later steps.</p>
         <p>Drag to orbit, right-drag to pan and scroll to zoom. In 2D, drag to pan. The grid is 10 mm. The magnet snaps gizmos to 1 mm and 15°.</p>
-        <p>V select · M move · R rotate · F fit · G grid · Ctrl+D duplicate · Delete archive · Ctrl+Z undo · Ctrl+Y redo.</p>
+        <p>V select · M move · R rotate · E extrude · F fit · G grid · Ctrl+D duplicate · Delete archive · Ctrl+Z undo · Ctrl+Y redo.</p>
         <p>One project autosaves in this browser with up to 32 steps. Download a .luban file for backups. Commands are local shortcuts. Materials are visual presets, not engineering specifications.</p>
         <a href="/kernel-notices.txt" target="_blank" rel="noreferrer" className="underline">Open CASCADE Technology licenses and source</a>
       </div>

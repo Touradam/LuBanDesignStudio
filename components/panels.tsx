@@ -8,7 +8,7 @@ import { bodyParameters, current, dimensions, finishes, type Material, type Part
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
-import { featureId, orderFeatures } from "../lib/features";
+import { featureId, orderFeatures, ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
 import { extents } from "../lib/placement";
 
 export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3 };
@@ -59,7 +59,8 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
   </>;
 }
 
-export function Explorer({ editor: e, close, editSketch }: { editor: Editor; close: () => void; editSketch: (s?: Sketch) => void }) {
+type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: ExtrudeFeature) => void };
+export function Explorer({ editor: e, close, editSketch, start }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -80,11 +81,26 @@ export function Explorer({ editor: e, close, editSketch }: { editor: Editor; clo
         <button disabled={s.archived} aria-label={`Edit ${s.name}`} title={`Edit ${s.name}`} onClick={() => editSketch(s)}>
           <PenLine size={15} /><span>{s.name}</span><small>{s.archived ? "Archive" : s.plane}</small>
         </button>
+        {!s.archived && <IconButton icon={Layers3} title={`Extrude ${s.name}`} click={() => start(s)} />}
         {!s.archived && <IconButton icon={s.visible ? Eye : EyeOff} title={`${s.visible ? "Hide" : "Show"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, visible: !s.visible }, "Sketch visibility")} />}
         <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
       </div>)}
+      {e.project.features.some(f => f.kind === "extrude") && <div className="extrusion-tree">
+        <div className="sketch-heading">Extrusions</div>
+        {e.project.features.map(f => {
+          if (f.kind !== "extrude") return null;
+          const body = e.project.parts.find(p => p.id === f.output)!;
+          const source = e.project.sketches.find(s => s.id === sourceId(f))!;
+          return <div key={f.target} className="sketch-row">
+            <button aria-label={`Edit extrusion ${body.name}`} onClick={() => start(source, f)}>
+              <Layers3 size={15} /><span>{body.name}<small>{source.name} → {body.name}</small></span>
+            </button>
+            <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)} />
+          </div>;
+        })}
+      </div>}
       <details className="feature-order">
         <summary>Regeneration order</summary>
         <ol>
@@ -141,15 +157,17 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
   </div>;
 }
 
-function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
+function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
+  const feature = ownerOf(e.project.features, p.id);
+  const source = feature && e.project.sketches.find(s => s.id === sourceId(feature));
   const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
   return <>
     <div className="section">
       <div className="selected-name"><i><Icon size={19} /></i><div>
-        <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, "Rename body")} />
+        <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, feature ? "Rename extrusion" : "Rename body")} />
         <small>{p.shape.kind} · Solid body</small>
       </div></div>
       <div className="flex items-center gap-1 mt-3">
@@ -166,6 +184,18 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
         <IconButton icon={Archive} title="Archive body" disabled={p.group === "Archive"} click={() => void e.archive(p)} />
       </div>
     </div>
+    {feature && source && solid && <div className="section feature-properties">
+      <h3><Layers3 />Extrusion <small>New Body</small></h3>
+      <p>{source.name} · {source.plane}</p>
+      <p title={feature.profile}>Profile: {feature.profile.split(/[,|]/)[0]} · {feature.profile.split("|").length - 1} holes</p>
+      <p>{feature.parameters.mode === "symmetric" ? "Symmetric" : `One-sided · ${feature.parameters.direction}`}</p>
+      <p>Depth: {+(feature.parameters.depth / e.factor).toPrecision(9)} {e.units}</p>
+      <p>Profile area: {+(solid.profileArea! / e.factor ** 2).toPrecision(9)} {e.units}²</p>
+      <div className="flex flex-wrap gap-2 mt-3">
+        <Button variant="default" size="sm" onClick={() => start(source, feature)}>Edit extrusion</Button>
+        <Button variant="outline" size="sm" onClick={() => editSketch(source)}>Edit source sketch</Button>
+      </div>
+    </div>}
     <div className="section">
       <h3><Ruler />Dimensions</h3>
       {p.shape.kind === "Extrusion" && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
@@ -234,7 +264,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close }: { editor: Editor; close: () => void }) {
+export function Inspector({ editor: e, close, start, editSketch }: FeatureActions & { editor: Editor; close: () => void }) {
   const [commands, toggle] = useState(false);
   return <>
     <div className="panel-head tabs">
@@ -244,7 +274,7 @@ export function Inspector({ editor: e, close }: { editor: Editor; close: () => v
     </div>
     <div className="panel-scroll" key={e.part?.id}>
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
-        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} />}
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} />}
     </div>
   </>;
 }

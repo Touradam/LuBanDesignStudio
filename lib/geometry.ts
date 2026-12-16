@@ -3,6 +3,7 @@ import { current, encode, message, type Document, type Project } from "./model";
 import { orderFeatures, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
+import type { Prism } from "./extrusion";
 
 export type SceneData = Map<string, Solid>;
 export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
@@ -73,6 +74,13 @@ export class Geometry {
     this.topology.clear();
   }
   get cacheSize() { return this.cache.size; }
+  async preview(recipe: Prism) {
+    const generation = ++this.generation;
+    const [solid] = await this.backend.build([{ recipe, name: "Extrusion preview" }]);
+    this.check(generation);
+    if (!solid) throw Error("Missing preview solid.");
+    return solid;
+  }
   private check(generation: number) {
     if (generation !== this.generation) throw Error("Cancelled geometry request.");
   }

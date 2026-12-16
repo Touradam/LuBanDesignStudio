@@ -140,6 +140,7 @@ export function useSketch(original: Sketch) {
   }
   useEffect(() => {
     function handle(event: KeyboardEvent) {
+      if ((event.target as Element)?.closest("dialog")) return;
       if (busy) {
         if (event.key === "Escape") solver.cancel();
         return;

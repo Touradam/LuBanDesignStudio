@@ -12,6 +12,8 @@ import { Board } from "./board";
 import { SketchInspector } from "./inspector";
 import { shortcuts, useSketch } from "./use-sketch";
 import { DimensionEditor } from "./constraints";
+import { sourceId, type ExtrudeFeature } from "../../lib/features";
+import { Review } from "../extrude/review";
 
 const tools: Record<SketchTool, [string, LucideIcon, ...string[]]> = {
   select: ["Select", MousePointer2, "Select an entity. Shift-click to add to your selection."],
@@ -31,6 +33,9 @@ export default function SketchStudio({ editor: e, initial, close }: {
   editor: Editor; initial: Sketch; close: (finished: boolean) => void;
 }) {
   const s = useSketch(initial);
+  const [review, openReview] = useState(false);
+  const dependent = e.project.features.filter((f): f is ExtrudeFeature =>
+    f.kind === "extrude" && sourceId(f) === initial.id);
   const [inspect, show] = useState(true);
   const existing = e.project.sketches.some(sketch => sketch.id === initial.id);
   async function finish() {
@@ -78,7 +83,12 @@ export default function SketchStudio({ editor: e, initial, close }: {
       {inspect && <SketchInspector session={s} editor={e} />}
     </div>
     {s.editing && <DimensionEditor s={s} e={e} d={s.editing} />}
-    {!s.editing && (s.error || e.error) && <div className="notice" role="alert">{s.error || e.error}
+    {review && <Review editor={e} draft={s.sketch} features={dependent} close={finished => {
+      if (finished) close(true); else openReview(false);
+    }} />}
+    {!review && !s.editing && (s.error || e.error) && <div className="notice" role="alert">{s.error || e.error}
+      {!s.error && !!dependent.length && <Button disabled={s.busy || e.busy || !!s.pins.length || !!s.placing} variant="accent"
+        onClick={() => { e.setError(""); openReview(true); }}>Review profiles</Button>}
       <IconButton icon={X} title="Dismiss" click={() => { s.warn(""); e.setError(""); }} /></div>}
   </main>;
 }
