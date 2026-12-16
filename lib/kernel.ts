@@ -1,14 +1,19 @@
-import { OcctKernel, type ShapeHandle } from "occt-wasm";
+import { OcctKernel, type BoundingBox, type ShapeHandle } from "occt-wasm";
 import { shapeSchema, type Shape } from "./model";
+import { checkMeasure, withFace } from "./face";
+import { extent, type Prism } from "./extrusion";
 
 export interface Solid {
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
   volume: number;
+  bounds: BoundingBox;
+  profileArea?: number;
 }
+export type Recipe = Shape | Prism;
 export interface SolidKernel {
-  build(shape: Shape): Solid;
+  build(shape: Recipe): Solid;
 }
 
 function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
@@ -43,23 +48,46 @@ function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   return k.translate(body, -w / 2, -d / 2, -h / 2);
 }
 
+export function withPrism<T>(k: OcctKernel, { plane, parameters, region }: Prism,
+  consume: (handle: ShapeHandle, area: number) => T) {
+  const { offset, vector } = extent(plane, parameters);
+  return withFace(k, plane, region, offset, (face, area) => {
+    const handle = k.extrude(face, ...vector);
+    const sides = [region.outer, ...region.holes].reduce((sum, loop) => sum + loop.edges.length, 0);
+    if (k.getSubShapes(handle, "face").length !== sides + 2)
+      throw Error("Extrusion lost a boundary wall or end cap.");
+    return consume(handle, area);
+  });
+}
+
+export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: number, depth?: number): Solid {
+  if (!k.isValid(handle) || k.getSubShapes(handle, "solid").length !== 1)
+    throw Error("Operation did not produce one valid solid.");
+  const volume = k.getVolume(handle);
+  if (!Number.isFinite(volume) || volume <= 0) throw Error("Invalid solid volume.");
+  if (profileArea !== undefined && depth !== undefined) checkMeasure(volume, profileArea * depth, "extrusion volume");
+  const bounds = k.getBoundingBox(handle, { precise: true, useTriangulation: false });
+  if (!Object.values(bounds).every(Number.isFinite) || bounds.xmax <= bounds.xmin ||
+    bounds.ymax <= bounds.ymin || bounds.zmax <= bounds.zmin) throw Error("Invalid solid bounds.");
+  const { positions, normals, indices } = k.tessellate(handle, {
+    linearDeflection: 0.06, angularDeflection: 0.22,
+  });
+  if (!indices.length || indices.length % 3 || !positions.length || positions.length % 3 ||
+    normals.length !== positions.length || !indices.every(i => i < positions.length / 3) ||
+    !positions.every(Number.isFinite) || !normals.every(Number.isFinite))
+    throw Error("Invalid display mesh.");
+  return { positions, normals, indices, volume, bounds, profileArea };
+}
+
 export function adapter(k: OcctKernel): SolidKernel {
   return {
     build(input) {
+      if (input.kind === "Prism")
+        return withPrism(k, input, (handle, area) => readSolid(k, handle, area, input.parameters.depth));
       const shape = shapeSchema.parse(input);
       const mark = k.checkpoint();
       try {
-        const handle = recipe(k, shape);
-        if (!k.isValid(handle) || k.getSubShapes(handle, "solid").length !== 1)
-          throw Error("Operation did not produce one valid solid.");
-        const volume = k.getVolume(handle);
-        if (!Number.isFinite(volume) || volume <= 0) throw Error("Invalid solid volume.");
-        const { positions, normals, indices } = k.tessellate(handle, {
-          linearDeflection: 0.06, angularDeflection: 0.22,
-        });
-        if (!indices.length || !positions.every(Number.isFinite) || !normals.every(Number.isFinite))
-          throw Error("Invalid display mesh.");
-        return { positions, normals, indices, volume };
+        return readSolid(k, recipe(k, shape));
       } finally {
         k.releaseSince(mark);
       }
