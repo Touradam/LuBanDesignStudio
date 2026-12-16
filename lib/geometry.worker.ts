@@ -1,14 +1,25 @@
 import { createKernel } from "./kernel";
-import { message, type Shape } from "./model";
+import { message } from "./model";
+import type { Job } from "./geometry";
+import type { Entity } from "./sketch";
+import { regions } from "./regions";
 
 let kernel: ReturnType<typeof createKernel> | undefined;
-self.onmessage = async ({ data }: MessageEvent<Shape[]>) => {
+self.onmessage = async ({ data }: MessageEvent<{ token: number } & ({ jobs: Job[] } | { entities: Entity[] })>) => {
+  const { token } = data;
   try {
+    if ("entities" in data) {
+      self.postMessage({ token, result: regions(data.entities) });
+      return;
+    }
     const engine = await (kernel ??= createKernel());
-    const solids = data.map(shape => engine.build(shape));
+    const solids = data.jobs.map(({ recipe, name }) => {
+      try { return engine.build(recipe); }
+      catch (err) { throw Error(`${name}: ${message(err)} Check profile spacing and dimensions.`); }
+    });
     const transfer = solids.flatMap(s => [s.positions.buffer, s.normals.buffer, s.indices.buffer]);
-    self.postMessage({ solids }, { transfer });
+    self.postMessage({ token, result: solids }, { transfer });
   } catch (error) {
-    self.postMessage({ error: message(error) });
+    self.postMessage({ token, error: message(error) });
   }
 };

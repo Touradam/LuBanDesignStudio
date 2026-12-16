@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
+import { ownerOf, type ExtrudeFeature } from "../lib/features";
+import { placedBounds } from "../lib/placement";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  addBody, putSketch, replace, zero, type Document, type Part, type Project, type Shape,
+  addBody, putExtrusion, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
@@ -125,17 +127,24 @@ export function useEditor() {
   function update(p: Part, label: string) {
     return transact(() => commit(state.doc, label, replace(project, p)));
   }
-  function add(kind: Shape["kind"], source?: Part) {
+  function add(kind: Part["shape"]["kind"], source?: Part) {
     const id = crypto.randomUUID();
-    const shape = source?.shape ?? primitives[kind];
-    const [w, , h] = dimensions(shape);
-    const top = Math.max(0, ...project.parts.filter(p => p.visible).map(p => p.position[2] + dimensions(p.shape)[2] / 2));
-    const item: Part = source
-      ? { ...source, id, visible: true, name: `${source.name.slice(0, 59)} copy`,
-          position: [source.position[0] + w + 5, source.position[1], source.position[2]] }
-      : { id, name: `${kind} ${project.parts.length + 1}`, group: "Bodies", visible: true,
+    if (source) return transact(() => {
+      const box = placedBounds(source, state.scene.get(source.id)!);
+      const copy: Part = { ...source, id, visible: true, name: `${source.name.slice(0, 59)} copy`,
+        position: [source.position[0] + box.max.x - box.min.x + 5, source.position[1], source.position[2]] };
+      const owner = ownerOf(project.features, source.id);
+      return commit(state.doc, "Duplicate", owner
+        ? putExtrusion(project, { ...owner, target: crypto.randomUUID(), output: id }, copy)
+        : addBody(project, copy));
+    }, { id, fit: true });
+    if (kind === "Extrusion") throw Error("Choose a source sketch first.");
+    const shape = primitives[kind];
+    const [, , h] = dimensions(shape);
+    const top = Math.max(0, ...project.parts.filter(p => p.visible).map(p => placedBounds(p, state.scene.get(p.id)!).max.z));
+    const item: Part = { id, name: `${kind} ${project.parts.length + 1}`, group: "Bodies", visible: true,
           position: [0, 0, top + h / 2], rotation: zero, shape, material: "Aluminum" };
-    return transact(() => commit(state.doc, source ? "Duplicate" : `Add ${kind}`, addBody(project, item)), { id, fit: true });
+    return transact(() => commit(state.doc, `Add ${kind}`, addBody(project, item)), { id, fit: true });
   }
   function archive(p: Part) {
     // Non-destructive, including after the undo history rolls over.
@@ -173,6 +182,9 @@ export function useEditor() {
     recover: recovery === null ? undefined : () => downloadFile(recovery, "Recovered project"),
     saveSketch: (sketch: Sketch, label: string, fit = false) =>
       transact(() => commit(state.doc, label, putSketch(project, sketch)), { fit }),
+    extrude: (feature: ExtrudeFeature, body: Part) =>
+      transact(() => commit(state.doc, ownerOf(project.features, body.id) ? "Edit extrusion" : "Create extrusion",
+        putExtrusion(project, feature, body)), { id: body.id, fit: true }),
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),

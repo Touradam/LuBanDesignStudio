@@ -19,7 +19,10 @@ function resize(s: Shape, f: number): Shape {
   }
 }
 const operations: { [K in Command["operation"]]: (p: Part, c: Extract<Command, { operation: K }>) => Part } = {
-  scale: (p, c) => ({ ...p, shape: resize(p.shape, c.factor) }),
+  scale: (p, c) => {
+    if (p.shape.kind === "Extrusion") throw Error("Edit the extrusion depth or its source sketch to resize this body.");
+    return { ...p, shape: resize(p.shape, c.factor) };
+  },
   material: (p, c) => ({ ...p, material: c.value }),
   slots: (p, c) => {
     if (p.shape.kind !== "Box") throw Error("Select a box to cut slots.");

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { featureSchema, sourceFeatures, validateFeatures } from "./features";
+import { featureSchema, sourceFeatures, sourceId, sourceSchema, validateFeatures, type ExtrudeFeature } from "./features";
 import { identifier, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
 
@@ -50,19 +50,24 @@ export const shapeSchema = z.discriminatedUnion("kind", [
 export type Shape = z.infer<typeof shapeSchema>;
 export type Vector = [number, number, number];
 export const zero: Vector = [0, 0, 0];
-export const partSchema = z.strictObject({
+const primitivePart = z.strictObject({
   id, name, group: name, visible: z.boolean(), material, shape: shapeSchema,
   position: z.tuple([offset, offset, offset]),
   rotation: z.tuple([angle, angle, angle]),
 });
+export const partSchema = primitivePart.extend({
+  shape: z.union([shapeSchema, z.strictObject({ kind: z.literal("Extrusion") })]),
+});
 export type Part = z.infer<typeof partSchema>;
 const legacyProject = z.strictObject({
   name,
-  parts: z.array(partSchema).max(80).refine(
+  parts: z.array(primitivePart).max(80).refine(
     parts => new Set(parts.map(p => p.id)).size === parts.length, "Duplicate component ID.",
   ),
 });
 export const projectSchema = legacyProject.extend({
+  parts: z.array(partSchema).max(80).refine(
+    parts => new Set(parts.map(p => p.id)).size === parts.length, "Duplicate component ID."),
   sketches: z.array(sketchSchema).max(32).refine(
     items => new Set(items.map(s => s.id)).size === items.length, "Duplicate sketch ID."),
   features: z.array(featureSchema).max(115),
@@ -81,7 +86,7 @@ const legacySchema = z.strictObject({
 });
 const revision = z.strictObject({ label: name, project: projectSchema });
 const documentSchema = z.strictObject({
-  format: z.literal("luban/3"), projectId: id,
+  format: z.literal("luban/4"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
 }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
@@ -89,17 +94,26 @@ export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
 export const phaseTwoKey = "luban:document:2";
-export const storageKey = "luban:document:3";
+export const constrainedKey = "luban:document:3";
+export const storageKey = "luban:document:4";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
-    features: z.array(featureSchema).max(115), sketches: z.array(unconstrainedSketch).max(32),
+    features: z.array(sourceSchema).max(115), sketches: z.array(unconstrainedSketch).max(32),
+  }) })).min(1).max(historyLimit),
+});
+const phaseThree = phaseTwo.extend({
+  format: z.literal("luban/3"),
+  revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
+    features: z.array(sourceSchema).max(115), sketches: z.array(sketchSchema).max(32),
   }) })).min(1).max(historyLimit),
 });
 export function migrate(input: unknown): Document {
+  if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
+    return documentSchema.parse({ ...phaseThree.parse(input), format: "luban/4" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return documentSchema.parse({ ...old, format: "luban/3",
+    return documentSchema.parse({ ...old, format: "luban/4",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -107,7 +121,7 @@ export function migrate(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return documentSchema.parse({
-    format: "luban/3", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/4", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -116,8 +130,8 @@ export function migrate(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (data?.format === "luban/1" || data?.format === "luban/2") return migrate(data);
-  if (data?.format !== "luban/3") throw Error("Unsupported project version. Open a luban/1, luban/2 or luban/3 document.");
+  if (["luban/1", "luban/2", "luban/3"].includes(data?.format)) return migrate(data);
+  if (data?.format !== "luban/4") throw Error("Unsupported project version. Open a luban/1 through luban/4 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
@@ -135,8 +149,21 @@ export function commit(doc: Document, label: string, project: Project): Document
   return { format: doc.format, projectId: doc.projectId, revisions, index: revisions.length - 1 };
 }
 export function addBody(project: Project, part: Part): Project {
+  if (part.shape.kind === "Extrusion") throw Error("An extrusion requires a sketch feature.");
   return { ...project, parts: [...project.parts, part],
     features: [...project.features, { kind: "body", target: part.id, inputs: [] }] };
+}
+// One feature owns one body. Its name, visibility and placement live on the output.
+export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Part): Project {
+  const existing = project.features.find(f => f.kind === "extrude" && f.target === feature.target);
+  if (body.shape.kind !== "Extrusion" || body.id !== feature.output ||
+    (existing?.kind === "extrude" && existing.output !== body.id)) throw Error("Inconsistent extrusion output identity.");
+  return projectSchema.parse({
+    ...project,
+    parts: existing ? project.parts.map(p => p.id === body.id ? body : p) : [...project.parts, body],
+    features: existing ? project.features.map(f => f === existing ? feature : f) : [...project.features, feature],
+    sketches: existing ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
+  });
 }
 export function putSketch(project: Project, sketch: Sketch): Project {
   const existing = project.sketches.some(s => s.id === sketch.id);

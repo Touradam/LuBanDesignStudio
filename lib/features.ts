@@ -1,14 +1,24 @@
 import { z } from "zod";
 import { identifier, planes, type Sketch } from "./sketch";
+import { extrusionSchema } from "./extrusion";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
 const ref = z.string().regex(/^(plane|body|sketch):[a-zA-Z0-9_-]{1,64}$/);
-export const featureSchema = z.strictObject({
+export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
 });
+const extrudeSchema = z.strictObject({
+  kind: z.literal("extrude"), target: identifier, inputs: z.tuple([z.string().regex(/^sketch:[a-zA-Z0-9_-]{1,64}$/)]),
+  output: identifier, profile: z.string().min(1).max(36000), parameters: extrusionSchema,
+});
+export type ExtrudeFeature = z.infer<typeof extrudeSchema>;
+export const featureSchema = z.discriminatedUnion("kind", [sourceSchema, extrudeSchema]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
+export const sourceId = (feature: ExtrudeFeature) => feature.inputs[0].slice("sketch:".length);
+export const ownerOf = (features: Feature[], output: string) =>
+  features.find((f): f is ExtrudeFeature => f.kind === "extrude" && f.output === output);
 
 export function orderFeatures(features: Feature[]): Feature[] {
   const nodes = new Map(features.map(f => [featureId(f), f]));
@@ -30,19 +40,31 @@ export function orderFeatures(features: Feature[]): Feature[] {
   return ordered;
 }
 
-type Sources = { parts: { id: string }[]; sketches: Sketch[] };
+type Sources = { parts: { id: string; shape: { kind: string }; name: string }[]; sketches: Sketch[] };
 export function sourceFeatures({ parts, sketches }: Sources): Feature[] {
   return [
     ...planes.map(target => ({ kind: "plane" as const, target, inputs: [] })),
-    ...parts.map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
+    ...parts.filter(p => p.shape.kind !== "Extrusion").map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
     ...sketches.map(s => ({ kind: "sketch" as const, target: s.id, inputs: [`plane:${s.plane}`] })),
   ];
 }
 export function validateFeatures(project: Sources & { features: Feature[] }) {
   const required = new Map(sourceFeatures(project).map(f => [featureId(f), f]));
   const ordered = orderFeatures(project.features);
-  if (ordered.length !== required.size) throw Error("Missing or extra modeling feature.");
+  const outputs = new Map(project.parts.filter(p => p.shape.kind === "Extrusion").map(p => [p.id, p]));
+  if (ordered.length !== required.size + outputs.size) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {
+    if (f.kind === "extrude") {
+      const body = outputs.get(f.output);
+      if (!body) throw Error(`Missing or multiply owned extrusion body: ${f.output}.`);
+      outputs.delete(f.output);
+      const source = project.sketches.find(s => s.id === sourceId(f));
+      if (!source || source.archived) throw Error(`${body.name} needs an active source sketch. Hide it instead of archiving.`);
+      const valid = new Set(source.entities.filter(e => !e.construction && e.kind !== "point").map(e => `${e.kind}:${e.id}`));
+      for (const token of f.profile.split(/[,|]/)) if (!valid.delete(token))
+        throw Error(`${body.name}: missing or repeated profile edge ${token}. Restore the original boundary and holes.`);
+      continue;
+    }
     const expected = required.get(featureId(f));
     if (!expected) throw Error(`Missing source for ${featureId(f)}.`);
     if (new Set(f.inputs).size !== f.inputs.length) throw Error("Repeated feature input.");
@@ -51,4 +73,5 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
     if (f.kind === "sketch" && (f.inputs.length !== 1 || f.inputs[0] !== expected.inputs[0]))
       throw Error(`Wrong plane reference for ${featureId(f)}.`);
   }
+  if (outputs.size) throw Error("An extrusion body has no producing feature.");
 }

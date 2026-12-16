@@ -50,6 +50,7 @@ test("failed inputs cannot poison subsequent rebuilds", () => {
 });
 test("every starter part regenerates with complete, in-bounds mesh data", () => {
   for (const part of current(sample()).parts) {
+    assert.ok(part.shape.kind !== "Extrusion", "Starter bodies are independent primitives.");
     const { indices, positions, normals } = kernel.build(part.shape);
     assert.equal(normals.length, positions.length);
     assert.ok(indices.every(i => i < positions.length / 3));

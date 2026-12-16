@@ -5,7 +5,9 @@ import { applyProps, Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, Outlines, TransformControls } from "@react-three/drei";
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { dimensions, finishes, type Part, type Vector } from "../lib/model";
+import { finishes, type Part, type Vector } from "../lib/model";
+import { placedBounds } from "../lib/placement";
+import type { SceneData } from "../lib/geometry";
 import type { Solid } from "../lib/kernel";
 import type { Editor } from "./use-editor";
 import { WorldSketch } from "./sketch/world";
@@ -21,13 +23,11 @@ export const views = Object.keys(directions);
 const radians = (v: Vector) => v.map(T.MathUtils.degToRad) as Vector;
 const tuple = (v: number[]) => v.map(n => +n.toFixed(6)) as Vector;
 
-function bounds(parts: Part[], sketches: Sketch[]) {
+function bounds(parts: Part[], sketches: Sketch[], scene: SceneData) {
   const box = new T.Box3();
   for (const part of parts) {
-    const half = new T.Vector3(...dimensions(part.shape)).multiplyScalar(0.5);
-    const matrix = new T.Matrix4().makeRotationFromEuler(new T.Euler(...radians(part.rotation)));
-    matrix.setPosition(...part.position);
-    box.union(new T.Box3(half.clone().negate(), half).applyMatrix4(matrix));
+    const solid = scene.get(part.id);
+    if (solid) box.union(placedBounds(part, solid));
   }
   const point = new T.Vector3();
   for (const sketch of sketches) for (const entity of sketch.entities) {
@@ -99,8 +99,8 @@ function Body({ part, solid, editor }: { part: Part; solid: Solid; editor: Edito
 }
 
 // Mounted on explicit framing only. Editing a dimension should never reset the orbit.
-function Rig({ view, parts, sketches, orient }: { view: string; parts: Part[]; sketches: Sketch[]; orient: (q: T.Quaternion) => void }) {
-  const [{ center, span }] = useState(() => bounds(parts, sketches));
+function Rig({ view, parts, sketches, scene, orient }: { view: string; parts: Part[]; sketches: Sketch[]; scene: SceneData; orient: (q: T.Quaternion) => void }) {
+  const [{ center, span }] = useState(() => bounds(parts, sketches, scene));
   const { camera, size, invalidate } = useThree();
   const flat = !["Perspective", "Isometric"].includes(view);
   useLayoutEffect(() => {
@@ -163,7 +163,7 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
       camera={{ up, fov: 35, near: 0.01, far: 1000000, position: [140, -200, 160] }}
       gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
       onPointerMissed={() => editor.select("")}>
-      <Rig key={editor.frame} view={view} parts={parts} sketches={sketches} orient={orient} />
+      <Rig key={editor.frame} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} />
       <StudioLight />
       {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
         cellColor="#bcc5ce" sectionColor="#abb7c3" cellThickness={0.55} sectionThickness={0.85}

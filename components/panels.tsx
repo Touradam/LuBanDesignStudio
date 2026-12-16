@@ -9,8 +9,9 @@ import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
 import { featureId, orderFeatures } from "../lib/features";
+import { extents } from "../lib/placement";
 
-export const icons = { Box, Cylinder, Sphere: CircleDot };
+export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3 };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
   icon: LucideIcon; title: string; click: () => void; active?: boolean; disabled?: boolean;
 }) {
@@ -89,6 +90,7 @@ export function Explorer({ editor: e, close, editSketch }: { editor: Editor; clo
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
+              : f.kind === "extrude" ? `Extrude · ${e.project.parts.find(p => p.id === f.output)?.name}`
               : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
               : e.project.sketches.find(s => s.id === f.target)?.name;
             return <li key={featureId(f)} title={featureId(f)}>
@@ -142,6 +144,7 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
 function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
+  const solid = e.scene.get(p.id);
   const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
   return <>
     <div className="section">
@@ -165,6 +168,7 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
     </div>
     <div className="section">
       <h3><Ruler />Dimensions</h3>
+      {p.shape.kind === "Extrusion" && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
       {bodyParameters(p).map(({ key, value, unit }) => {
         if (p.shape.kind === "Box") {
           if (p.shape.rim && key === "slots") return null;
@@ -199,7 +203,8 @@ function Properties({ editor: e, part: p }: { editor: Editor; part: Part }) {
 
 function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   const [text, setText] = useState("");
-  const examples = ["Make it 20% smaller", "Use ABS", "Use Aluminum"];
+  const examples = ["Use ABS", "Use Aluminum"];
+  if (part.shape.kind !== "Extrusion") examples.unshift("Make it 20% smaller");
   if (part.shape.kind === "Box" && !part.shape.rim) examples.push("Set 6 slots", "Fillet 2 mm");
   if (part.shape.kind === "Cylinder") examples.push("Bore 4 mm");
   function submit(ev: FormEvent) { ev.preventDefault(); void e.propose(text); }
@@ -210,7 +215,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
       <h3>Preview</h3>
       <p>{e.preview.doc.revisions[e.preview.doc.index].label}</p>
       {[current(e.doc).parts.find(p => p.id === part.id)!, part].map((p, i) =>
-        <p key={i} className="hint">{i ? "After" : "Before"}: {dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm · {p.material}
+        <p key={i} className="hint">{i ? "After" : "Before"}: {p.shape.kind === "Extrusion" ? "Extrusion" : `${dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm`} · {p.material}
           {p.shape.kind === "Box" && ` · R${+p.shape.fillet.toFixed(4)} mm`}
           {p.shape.kind === "Box" && (p.shape.rim
             ? ` · Rim ${+p.shape.rim.toFixed(4)} mm · Floor ${+p.shape.floor.toFixed(4)} mm`
@@ -220,7 +225,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
         <Button variant="outline" onClick={e.cancel}>Cancel</Button></div>
     </> : <>
       <form onSubmit={submit}>
-        <input className="control w-full" placeholder="Make it 20% smaller" value={text} aria-label="Local command"
+        <input className="control w-full" placeholder={examples[0]} value={text} aria-label="Local command"
           maxLength={64} onChange={ev => setText(ev.target.value)} />
         <Button className="w-full mt-2" type="submit" variant="default" disabled={!text.trim()}>Preview change</Button>
       </form>

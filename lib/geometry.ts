@@ -1,6 +1,8 @@
-import type { Solid } from "./kernel";
-import { current, encode, type Document, type Project, type Shape } from "./model";
-import { orderFeatures } from "./features";
+import type { Recipe, Solid } from "./kernel";
+import { current, encode, message, type Document, type Project } from "./model";
+import { orderFeatures, sourceId } from "./features";
+import { resolveRegion, type Region } from "./regions";
+import type { Entity } from "./sketch";
 
 export type SceneData = Map<string, Solid>;
 export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
@@ -11,54 +13,129 @@ export async function regenerate(doc: Document, engine: Pick<Geometry, "build">)
 
 // One transaction in flight. The editor keeps the previous scene until every
 // missing recipe has been successfully evaluated by the same worker.
-export class Geometry {
-  private cache = new Map<string, Solid>();
+export type Job = { recipe: Recipe; name: string };
+interface Backend {
+  analyze(entities: Entity[]): Promise<Region[]>;
+  build(jobs: Job[]): Promise<Solid[]>;
+  dispose(): void;
+}
+class CadWorker implements Backend {
   private worker?: Worker;
   private cancel?: (error: Error) => void;
+  private sequence = 0;
 
   dispose() {
+    this.sequence++;
     this.cancel?.(new Error("Cancelled"));
     this.worker?.terminate();
     this.worker = undefined;
   }
 
-  private async compute(shapes: Shape[]) {
+  analyze(entities: Entity[]) { return this.compute<Region[]>({ entities }); }
+  build(jobs: Job[]) { return this.compute<Solid[]>({ jobs }); }
+  private async compute<T>(query: { entities: Entity[] } | { jobs: Job[] }) {
+    if (this.cancel) throw Error("An operation is still running.");
     const worker = this.worker ??= new Worker(new URL("./geometry.worker.ts", import.meta.url), { type: "module" });
+    const token = ++this.sequence;
     let timer: number | undefined;
     try {
-      return await new Promise<Solid[]>((resolve, reject) => {
+      return await new Promise<T>((resolve, reject) => {
         this.cancel = reject;
         timer = window.setTimeout(() => reject(Error("Geometry timed out. Try a simpler shape.")), 45000);
-        worker.onmessage = ({ data }) => data.error ? reject(Error(data.error)) : resolve(data.solids);
+        worker.onmessage = ({ data }) => {
+          if (data.token !== token || token !== this.sequence) return;
+          if (data.error) reject(Error(data.error)); else resolve(data.result);
+        };
         worker.onerror = e => reject(Error(e.message || "Unable to load the CAD worker."));
-        worker.postMessage(shapes);
+        worker.postMessage({ ...query, token });
       });
     } catch (error) {
       worker.terminate();
-      this.worker = undefined;
+      if (worker === this.worker) this.worker = undefined;
       throw error;
     } finally {
       clearTimeout(timer);
       this.cancel = undefined;
     }
   }
+}
+
+export class Geometry {
+  private cache = new Map<string, Solid>();
+  private topology = new Map<string, Region[]>();
+  private generation = 0;
+  constructor(private backend: Backend = new CadWorker()) {}
+
+  dispose() {
+    this.generation++;
+    this.backend.dispose();
+    this.cache.clear();
+    this.topology.clear();
+  }
+  get cacheSize() { return this.cache.size; }
+  private check(generation: number) {
+    if (generation !== this.generation) throw Error("Cancelled geometry request.");
+  }
+  async analyze(entities: Entity[]) {
+    const relevant = entities.filter(e => !e.construction && e.kind !== "point");
+    const key = JSON.stringify(relevant);
+    const cached = this.topology.get(key);
+    if (cached) return cached;
+    const generation = this.generation;
+    const items = await this.backend.analyze(relevant);
+    this.check(generation);
+    this.topology.set(key, items);
+    if (this.topology.size > 32) this.topology.delete(this.topology.keys().next().value!);
+    return items;
+  }
 
   async build(project: Project): Promise<SceneData> {
-    if (this.cancel) throw Error("An operation is still running.");
-    const missing = new Map<string, Shape>();
+    const generation = ++this.generation;
+    const missing = new Map<string, Job>();
+    const entries = new Map<string, string>();
     const bodies = new Map(project.parts.map(p => [p.id, p]));
-    const entries = orderFeatures(project.features).filter(f => f.kind === "body").map(f => {
-      const p = bodies.get(f.target);
-      if (!p) throw Error(`Missing body: ${f.target}`);
-      const key = JSON.stringify(p.shape);
-      if (!this.cache.has(key)) missing.set(key, p.shape);
-      return { id: p.id, key };
-    });
+    const sketches = new Map(project.sketches.map(s => [s.id, s]));
+    const analyzed = new Map<string, Region[]>();
+    for (const f of orderFeatures(project.features)) {
+      if (f.kind !== "body" && f.kind !== "extrude") continue;
+      const p = bodies.get(f.kind === "extrude" ? f.output : f.target);
+      if (!p) throw Error(`Missing body for ${f.target}`);
+      let recipe: Recipe;
+      if (f.kind === "extrude") {
+        try {
+          const source = sketches.get(sourceId(f));
+          if (!source || source.archived || p.shape.kind !== "Extrusion") throw Error("Invalid extrusion dependency.");
+          const items = analyzed.get(source.id) ?? await this.analyze(source.entities);
+          this.check(generation);
+          analyzed.set(source.id, items);
+          recipe = { kind: "Prism", parameters: f.parameters, plane: source.plane, region: resolveRegion(items, f.profile) };
+        } catch (err) { throw Error(`${p.name}: ${message(err)}`); }
+      } else {
+        if (p.shape.kind === "Extrusion") throw Error(`Missing feature for ${p.name}.`);
+        recipe = p.shape;
+      }
+      const key = JSON.stringify(recipe);
+      if (!this.cache.has(key)) missing.set(key, { recipe, name: p.name });
+      entries.set(p.id, key);
+    }
     if (missing.size) {
-      const results = await this.compute([...missing.values()]);
+      const results = await this.backend.build([...missing.values()]);
+      this.check(generation);
+      if (results.length !== missing.size) throw Error("Incomplete CAD worker result.");
       [...missing.keys()].forEach((key, i) => this.cache.set(key, results[i]));
     }
-    const scene = new Map(entries.map(({ id, key }) => [id, this.cache.get(key)!]));
+    const scene: SceneData = new Map();
+    for (const [id, key] of entries) {
+      const solid = this.cache.get(key)!;
+      scene.set(id, solid);
+      this.cache.delete(key);
+      this.cache.set(key, solid);
+    }
+    let bytes = 0;
+    for (const [key, solid] of [...this.cache].reverse()) {
+      bytes += solid.positions.byteLength + solid.normals.byteLength + solid.indices.byteLength + 2 * key.length;
+      if (bytes > 96 * 1024 * 1024) this.cache.delete(key);
+    }
     while (this.cache.size > 96) this.cache.delete(this.cache.keys().next().value!);
     return scene;
   }
