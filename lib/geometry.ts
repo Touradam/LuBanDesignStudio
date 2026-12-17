@@ -97,10 +97,20 @@ export class Geometry {
     return items;
   }
 
-  async build(project: Project): Promise<SceneData> {
+  // During import, check boundary membership (including holes) in undo/redo
+  // snapshots too. Only the visited revision needs tessellation.
+  async verifyHistory(doc: Document) {
     const generation = ++this.generation;
-    const missing = new Map<string, Job>();
-    const entries = new Map<string, string>();
+    for (const [index, revision] of doc.revisions.entries()) {
+      if (index === doc.index) continue;
+      try {
+        await this.recipes(revision.project, generation);
+        this.check(generation);
+      } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
+    }
+  }
+  private async recipes(project: Project, generation: number) {
+    const jobs = new Map<string, Job>();
     const bodies = new Map(project.parts.map(p => [p.id, p]));
     const sketches = new Map(project.sketches.map(s => [s.id, s]));
     const analyzed = new Map<string, Region[]>();
@@ -122,9 +132,20 @@ export class Geometry {
         if (p.shape.kind === "Extrusion") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
       }
-      const key = JSON.stringify(recipe);
-      if (!this.cache.has(key)) missing.set(key, { recipe, name: p.name });
-      entries.set(p.id, key);
+      jobs.set(p.id, { recipe, name: p.name });
+    }
+    return jobs;
+  }
+  async build(project: Project): Promise<SceneData> {
+    const generation = ++this.generation;
+    const missing = new Map<string, Job>();
+    const entries = new Map<string, string>();
+    const jobs = await this.recipes(project, generation);
+    this.check(generation);
+    for (const [id, job] of jobs) {
+      const key = JSON.stringify(job.recipe);
+      if (!this.cache.has(key)) missing.set(key, job);
+      entries.set(id, key);
     }
     if (missing.size) {
       const results = await this.backend.build([...missing.values()]);

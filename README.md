@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.2: standalone, single-user solid modeling and parametric sketch workspace. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
+Phase 2.3: standalone, single-user parametric sketching and solid modeling. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
 
 ## Run locally
 
@@ -38,11 +38,19 @@ To constrain a circle, select it, fix its center, then dimension its radius or d
 
 Automatic rules apply only to newly created rectangles and consecutive polyline segments. Center rectangles additionally lock the picked center. Disable **Auto constraints** before drawing for independent geometry. Solid dark endpoint dots distinguish fully constrained entities; dashed magenta highlights a failed constraint group. Boundary colors still describe profiles, not remaining freedom. Large sketches open with symbols hidden above 150 relationships or labels hidden above 100 dimensions. Restore them in the inspector. Supported relations, tolerances and solver limits are in `docs/architecture.md`.
 
+## Extrude a profile
+
+1. Finish the constrained 100 × 60 mm rectangle from step 3 above. Press **E** or choose **Extrude**. Pick a sketch and one filled region on the map or in the list. Open or intersecting non-construction edges must be repaired first. Zero DoF is not required.
+2. Set **One-sided**, normal +Z, total depth 20 mm. Orbit the preview. Expect 6,000 mm² and 120,000 mm³. **Apply extrusion** creates a new body and hides its sketch. Reverse flips the normal; **Symmetric** splits total depth equally. Allowed depth: 0.001 to 10,000 mm.
+3. Select the output and **Edit source sketch**. Change the driving 100 to 150, then Finish. Expect 180,000 mm³. **Edit extrusion** and set depth to 30 for 270,000 mm³. A material or placement change does not reshape the body. Duplicates share the sketch but have separate depths and placements.
+4. To make a perforated plate, include a circle at (50, 30), radius 15, inside the original rectangle before extrusion. A 20 mm plate has about 105,862.83306 mm³ of material. Nested boundaries alternate material and void. Extrude separate islands one at a time.
+5. If a dependent profile changes identity, repair the draft or use **Review profiles** to choose each replacement explicitly. Nothing commits until every dependent solid succeeds. Cancel leaves the previous project intact. Hide a consumed sketch instead of archiving it.
+
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
 
-`luban/3` stores editable recipes, sketches, constraints, dimensions, label positions, feature references, placement, appearance and up to 32 snapshots. This is not a manufacturing interchange file. `luban/1` and `luban/2` migrate explicitly. Legacy geometry gains no inferred constraints. Earlier browser slots remain intact; earlier versions cannot open v3. On a rejected local save use **Recover original** in the warning or project menu to download the untouched data. If the browser cannot store a backup or another tab changed the active save, download your current work before reloading. A recovery copy of rejected v3 data is stored under `luban:recovery:<uuid>` before the damaged slot can be replaced.
+`luban/4` stores editable recipes, sketches, constraints, dimensions, label positions, extrusion inputs and output IDs, placement, appearance and up to 32 snapshots. This is not a manufacturing interchange file. `luban/1`, `luban/2` and `luban/3` migrate explicitly. Legacy geometry gains no inferred constraints. Earlier browser slots remain intact; earlier versions cannot open v4. On a rejected local save use **Recover original** in the warning or project menu to download the untouched data. If the browser cannot store a backup or another tab changed the active save, download your current work before reloading. A recovery copy of rejected v4 data is stored under `luban:recovery:<uuid>` before the damaged slot can be replaced.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
@@ -53,6 +61,6 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 - Editor: `app/`, `components/` and the root Next.js, Tailwind and TypeScript configuration implement the workspace, responsive panels, project controls and browser persistence. The 20-body starter is an editable concept, not a functional electronic design or a rated seal.
 - Verification: `npm test` covers the real WASM kernel, data evolution, dependencies, drawing math, profiles, history and recovery. `npm run check` checks types and ESLint. `npm run build` checks production packaging. With a local server running, `npm run test:browser -- 3000` runs `tests/workspace.browser.ts` against that port. It uses the dev-only `playwright-core` driver with an existing Chrome installation, isolated browser contexts and a real download passed back into the file input. The test does not interact with the user's browser profile. Native OS picker interaction, physical touch devices and other browsers remain untested.
 
-## Next milestone
+## Scope
 
-Phase 2.3 has not started. **2D** remains an inspection view; **Create Sketch** enters drawing mode. No sketch-to-solid extrusion, general booleans, topology selection, manufacturing validation or exchange formats are implemented in this milestone. Material presets are visual only. See `docs/architecture.md` for the data contract, profile limits and planned hosted services.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. General booleans, manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for the data contract, profile limits and local measurements. Reproduce the extrusion timings with `npx tsx tests/extrusion.bench.ts`.

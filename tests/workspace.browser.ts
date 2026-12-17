@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
-import { commit, current, decode, encode, legacyKey, phaseTwoKey, putSketch, storageKey } from "../lib/model";
+import { commit, constrainedKey, current, decode, encode, legacyKey, phaseTwoKey, putSketch, storageKey } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 import { fixture } from "./solver.bench";
 import { ownerOf } from "../lib/features";
@@ -26,9 +26,8 @@ function controls(page: Page) {
   return { button, click, input, fill, wait, saved, create };
 }
 
-async function extrusion() {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  const { click, button, fill, wait, input, saved, create } = controls(page);
+async function constrainedPlate(page: Page) {
+  const { click, fill, wait, create } = controls(page);
   await page.goto(url);
   await page.locator(".loading").waitFor({ state: "hidden" });
   await create("XY");
@@ -45,6 +44,71 @@ async function extrusion() {
   await click("2. line"); await click("Dimension"); await click("Place dimension");
   await sheet.click({ position: { x: box.width / 2 - 65, y: box.height / 2 - 90 } });
   await wait("Fully constrained · 0 DoF");
+}
+
+async function extrusionPersistence() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, fill, wait, input, saved, button } = controls(page);
+  await constrainedPlate(page);
+  await click("Circle"); await fill("Center X", 50); await fill("Center Y", 30); await fill("Radius", 15);
+  await click("Add circle"); await wait("2 closed"); await click("Finish Sketch");
+  const volume = (width: number, depth = 30) => wait(`${((width * 60 - 225 * Math.PI) * depth)
+    .toLocaleString("en", { maximumSignificantDigits: 8 })} mm³`);
+  await click("Extrude Sketch 1"); await input("Feature name").fill("Plate");
+  await click("Apply extrusion"); await volume(100, 20);
+  await input("Material").selectOption("Copper");
+  await click("Edit extrusion Plate"); await fill("Extrusion depth", 30);
+  await click("Apply extrusion"); await volume(100);
+  async function edit(from: number, to: number) {
+    await click("Edit source sketch");
+    await page.locator(".dim-label").getByText(`${from} mm`, { exact: true }).dblclick();
+    await page.getByRole("dialog").getByLabel("Dimension value").fill(String(to));
+    await click("Update dimension"); await wait(`${to} mm`);
+    await click("Finish Sketch"); await volume(to);
+  }
+  await edit(100, 150);
+  const before = await saved();
+  const output = current(before).parts.at(-1)!;
+  assert.equal(output.material, "Copper");
+  const download = page.waitForEvent("download");
+  await click("Download");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await (await download).createReadStream()) chunks.push(Buffer.from(chunk));
+  const buffer = Buffer.concat(chunks);
+  assert.deepEqual(decode(buffer.toString()), before);
+  page.once("dialog", dialog => void dialog.accept());
+  await click("Project menu"); await page.locator(".menu").getByRole("button", { name: "New project" }).click();
+  await page.locator(".empty").waitFor();
+  assert.notEqual((await saved()).projectId, before.projectId);
+  const upload = async (buffer: Buffer) => {
+    page.once("dialog", dialog => void dialog.accept());
+    await page.locator("input[type=file]").setInputFiles({ name: "plate.luban", mimeType: "application/json", buffer });
+  };
+  await upload(buffer); await click("Select output Plate"); await volume(150);
+  assert.deepEqual(await saved(), before);
+  assert.equal(await input("Material").inputValue(), "Copper");
+  await edit(150, 125);
+  const after = await saved();
+  assert.deepEqual(current(after).features, current(before).features);
+  await click("Undo (Ctrl+Z)"); await volume(150);
+  assert.deepEqual(current(await saved()), current(before));
+  await click("Redo (Ctrl+Y)"); await volume(125);
+  assert.deepEqual(await saved(), after);
+  const damaged = structuredClone(after);
+  const feature = ownerOf(current(damaged).features, output.id)!;
+  feature.profile = feature.profile.split("|")[0];
+  await upload(Buffer.from(encode(damaged)));
+  await page.getByRole("alert").filter({ hasText: "holes changed" }).waitFor();
+  await button("Edit source sketch").waitFor(); await volume(125);
+  assert.deepEqual(await saved(), after);
+  console.log("Native plate: Copper, hole, edits, project switch, reopen, replay and failed import recovery passed");
+  await page.close();
+}
+
+async function extrusion() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const { click, button, fill, wait, input, saved } = controls(page);
+  await constrainedPlate(page);
   await click("Circle"); await fill("Center X", -40); await fill("Radius", 10); await click("Add circle");
   await wait("2 closed"); await click("Finish Sketch"); await button("Edit Sketch 1").waitFor();
   const before = await saved();
@@ -112,6 +176,16 @@ async function extrusion() {
   assert.equal(await page.locator(".canvas-error").count(), 0);
   console.log("Extrusion: region picking, preview isolation, editable width/depth, draft recovery and explicit hole rebind passed");
   await page.close();
+  const legacy = await browser.newPage();
+  const raw = JSON.stringify({ ...before, format: "luban/3" });
+  await legacy.addInitScript(([key, value]) => localStorage.setItem(key, value), [constrainedKey, raw]);
+  const migrated = controls(legacy);
+  await legacy.goto(url);
+  await migrated.wait("Saved locally");
+  assert.deepEqual(await migrated.saved(), before);
+  assert.equal(await legacy.evaluate(key => localStorage.getItem(key), constrainedKey), raw);
+  console.log("v3: real constrained sketch migrated, earlier browser slot unchanged");
+  await legacy.close();
 }
 
 async function desktop(page: Page) {
@@ -177,7 +251,12 @@ async function desktop(page: Page) {
   }
   await wait("1 open"); await click("Undo sketch edit");
   await click("Polyline");
-  for (const [x, y] of [[-40, 0], [-30, 10], [-30, -10]]) await sheet.click({ position: await location(x, y) });
+  // Escape during a pending solve cancels it. Observe each accepted segment
+  // before ending the drawing chain, including on slower production runs.
+  for (const [x, y, count] of [[-40, 0, 6], [-30, 10, 7], [-30, -10, 8]]) {
+    await sheet.click({ position: await location(x, y) });
+    await wait(`${count} entities`);
+  }
   await page.keyboard.press("Escape");
   await wait("8 entities"); await wait("1 open");
   await click("Undo sketch edit"); await click("Undo sketch edit");
@@ -453,6 +532,7 @@ async function compact(width: number, height: number, plane: string) {
 }
 
 try {
+  await extrusionPersistence();
   await extrusion();
   await parametric();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

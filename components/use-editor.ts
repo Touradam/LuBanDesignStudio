@@ -61,6 +61,8 @@ export function useEditor() {
       const source = slot.current = new ProjectSlot();
       try {
         const doc = source.read(localStorage) ?? initial;
+        await engine.verifyHistory(doc);
+        if (!active) return;
         const next = await regenerate(doc, engine);
         if (!active) return;
         source.accept();
@@ -97,13 +99,15 @@ export function useEditor() {
     setPreview(undefined);
     save(next);
   }
-  async function transact(make: () => Document, options: { id?: string; fit?: boolean; propose?: boolean } = {}) {
+  async function transact(make: () => Document, options: { id?: string; fit?: boolean; propose?: boolean; opening?: boolean } = {}) {
     if (locked.current || busy || preview || !geometry.current) return false;
     locked.current = true;
     setBusy(true);
     setError("");
     try {
-      const nextState = await regenerate(make(), geometry.current);
+      const candidate = make();
+      if (options.opening) await geometry.current.verifyHistory(candidate);
+      const nextState = await regenerate(candidate, geometry.current);
       if (options.propose) {
         setPreview(nextState);
         setTool("select");
@@ -165,7 +169,7 @@ export function useEditor() {
   }
   function open(doc: Document) {
     if (!window.confirm("Replace this browser’s current project? Download a .luban backup first if you want to keep it.")) return;
-    return transact(() => doc, { id: current(doc).parts[0]?.id, fit: true });
+    return transact(() => doc, { id: current(doc).parts[0]?.id, fit: true, opening: true });
   }
   async function importFile(file: File) {
     if (!file.name.toLowerCase().endsWith(".luban") || file.size > maxBytes)
