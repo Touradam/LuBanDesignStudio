@@ -50,7 +50,7 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
     </div>
     {expanded && parts.map(p => {
       const Icon = icons[p.shape.kind];
-      return <div key={p.id} className={`tree-row child ${p.id === e.part?.id ? "picked" : ""} ${p.visible ? "" : "hidden-body"}`}>
+      return <div key={p.id} className={`tree-row child ${p.id === e.part?.id || e.picks.some(hit => hit.body === p.id) ? "picked" : ""} ${p.visible ? "" : "hidden-body"}`}>
         <button onClick={() => e.select(p.id)} title={p.name}><Icon /><span>{p.name}</span></button>
         <IconButton icon={p.visible ? Eye : EyeOff} title={`${p.visible ? "Hide" : "Show"} ${p.name}`}
           click={() => void e.update({ ...p, visible: !p.visible }, p.visible ? "Hide body" : "Show body")} />
@@ -97,7 +97,8 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
             <button aria-label={`Edit extrusion ${body.name}`} onClick={() => start(source, f)}>
               <Layers3 size={15} /><span>{body.name}<small>{source.name} → {body.name}</small></span>
             </button>
-            <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)} />
+            <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)}
+              active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
           </div>;
         })}
       </div>}

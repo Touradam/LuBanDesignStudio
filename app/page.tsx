@@ -122,6 +122,8 @@ export default function Studio() {
         else if (key === "d") { if (e.part) void e.add(e.part.shape.kind, e.part); }
         else void e.go(e.doc.index + (key === "y" || event.shiftKey ? 1 : -1));
       } else if (key === "f") e.fit();
+      else if (/^[1-4]$/.test(key) && !event.altKey)
+        e.changeMode((["body", "face", "edge", "vertex"] as const)[Number(key) - 1]);
       else if (key === "e" && !event.altKey) start();
       else if (key === "g") setGrid(v => !v);
       else if (key === "delete" && e.part) void e.archive(e.part);

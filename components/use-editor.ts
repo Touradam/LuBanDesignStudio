@@ -4,6 +4,8 @@ import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
 import { ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
 import { placedBounds } from "../lib/placement";
+import { captureReference, resolveReference, type Reference } from "../lib/references";
+import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
@@ -32,6 +34,10 @@ export function useEditor() {
   const [state, setState] = useState<State>({ doc: initial, scene: new Map() });
   const [preview, setPreview] = useState<State>();
   const [selected, setSelected] = useState("lid");
+  const [mode, modeChange] = useState<Mode>("body");
+  const [multi, setMulti] = useState(false);
+  const [picks, setPicks] = useState<(Pick & { ref?: Reference })[]>([]);
+  const [lost, setLost] = useState("");
   const [isolated, isolate] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
   const [busy, setBusy] = useState(true);
@@ -91,10 +97,36 @@ export function useEditor() {
 
   function select(id: string) {
     if (preview || locked.current) return;
+    setPicks([]); setLost("");
     setSelected(id);
     if (!id) { isolate(false); setTool("select"); }
   }
-  function apply(next: State) {
+  function changeMode(value: Mode) {
+    modeChange(value); setPicks([]); setLost(""); setTool("select"); setMulti(false);
+  }
+  function pick(hit?: Pick, extend = false) {
+    if (preview || locked.current) return;
+    if (!hit) return select("");
+    const { body, element } = hit;
+    const topology = state.scene.get(body)?.topology;
+    if (!topology || topology[element.kind][element.id] !== element) return;
+    const item = { body, element, ref: captureReference(project, body, topology, element) };
+    const next = !extend && !multi ? [item] : picks.some(p => samePick(p, hit))
+      ? picks.filter(p => !samePick(p, hit)) : [...picks, item];
+    setPicks(next); setSelected(next.at(-1)?.body ?? body); setLost("");
+  }
+  function apply(next: State, reset = false) {
+    const changed = current(next.doc);
+    let reason = "";
+    const restored = reset ? [] : picks.flatMap(p => {
+      if (!changed.parts.some(b => b.id === p.body && b.visible && b.group !== "Archive")) return [];
+      if (state.scene.get(p.body) === next.scene.get(p.body)) return [p];
+      const result = p.ref && resolveReference(p.ref, changed, next.scene);
+      if (result?.status === "resolved") return [{ ...p, element: result.element }];
+      reason = `Selection ${result?.status ?? "unsupported"} after rebuild. Select again.`;
+      return [];
+    });
+    setLost(reason); setPicks(restored);
     setState(next);
     setPreview(undefined);
     save(next);
@@ -112,7 +144,7 @@ export function useEditor() {
         setPreview(nextState);
         setTool("select");
       } else {
-        apply(nextState);
+        apply(nextState, options.opening || (options.id !== undefined && options.id !== selected));
         const nextId = options.id ?? selected;
         const next = current(nextState.doc).parts.find(p => p.id === nextId);
         setSelected(next?.id ?? "");
@@ -180,7 +212,14 @@ export function useEditor() {
 
   return {
     project, doc: state.doc, scene: display.scene, part, busy, saved, frame, error, setError,
-    select, isolated, isolate, tool, setTool, snap, setSnap, units, setUnits, factor,
+    select, isolated, isolate: (value: boolean) => {
+      if (value) setPicks(items => items.filter(p => p.body === selected));
+      isolate(value);
+    }, tool, setTool: (value: Tool) => {
+      if (value !== "select") changeMode("body");
+      setTool(value);
+    }, snap, setSnap, units, setUnits, factor,
+    mode, changeMode, multi, setMulti, picks: preview ? [] : picks, pick, lost,
     preview, propose, approve: () => preview && apply(preview), cancel: () => setPreview(undefined),
     add, archive, update, download, importFile, save: () => save(state),
     recover: recovery === null ? undefined : () => downloadFile(recovery, "Recovered project"),

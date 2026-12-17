@@ -4,6 +4,7 @@ import { commit, constrainedKey, current, decode, encode, legacyKey, phaseTwoKey
 import { blank, sample } from "../lib/sample";
 import { fixture } from "./solver.bench";
 import { ownerOf } from "../lib/features";
+import { selection } from "./selection.browser";
 
 const url = `http://127.0.0.1:${Number(process.argv[2] ?? 3000)}`;
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-swiftshader"] });
@@ -532,6 +533,8 @@ async function compact(width: number, height: number, plane: string) {
 }
 
 try {
+  await selection(browser, url);
+  await selection(browser, url, true);
   await extrusionPersistence();
   await extrusion();
   await parametric();

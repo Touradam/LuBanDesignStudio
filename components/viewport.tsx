@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { applyProps, Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, Outlines, TransformControls } from "@react-three/drei";
 import * as T from "three";
@@ -13,6 +13,8 @@ import type { Editor } from "./use-editor";
 import { WorldSketch } from "./sketch/world";
 import { samples } from "../lib/drawing";
 import { world, type Sketch } from "../lib/sketch";
+import { Highlight, Picking } from "./selection";
+import { samePick, type Pick } from "../lib/picking";
 
 const directions: Record<string, Vector> = {
   Perspective: [0.68, -1, 0.78], Isometric: [1, -1, 1],
@@ -61,10 +63,13 @@ function StudioLight() {
   </>;
 }
 
-function Body({ part, solid, editor }: { part: Part; solid: Solid; editor: Editor }) {
+function Body({ part, solid, editor, over }: { part: Part; solid: Solid; editor: Editor; over?: Pick }) {
   const [hover, setHover] = useState(false);
   const mesh = useRef<T.Mesh>(null!);
   const selected = editor.part?.id === part.id;
+  const bodyMode = editor.mode === "body" && part.group !== "Archive";
+  const hot = bodyMode && hover;
+  const picked = editor.picks.filter(p => p.body === part.id);
   const geometry = useMemo(() => {
     const geo = new T.BufferGeometry();
     geo.setAttribute("position", new T.BufferAttribute(solid.positions, 3));
@@ -85,12 +90,16 @@ function Body({ part, solid, editor }: { part: Part; solid: Solid; editor: Edito
   }
   return <>
     <mesh ref={mesh} position={part.position} rotation={radians(part.rotation)} geometry={geometry}
-      castShadow receiveShadow onPointerOver={e => { e.stopPropagation(); setHover(true); }}
+      userData={{ body: part.group === "Archive" ? undefined : part.id }}
+      castShadow receiveShadow onPointerOver={e => { e.stopPropagation(); setHover(bodyMode); }}
       onPointerOut={() => setHover(false)}
-      onClick={e => { e.stopPropagation(); if (e.delta < 4) editor.select(part.id); }}>
+      onClick={e => { e.stopPropagation(); if (bodyMode && e.delta < 4) editor.select(part.id); }}>
       <meshStandardMaterial color={finishes[part.material]} metalness={metallic ? 0.57 : 0.13}
-        roughness={metallic ? 0.39 : 0.54} emissive={hover ? "#171006" : "#000000"} />
-      {(selected || hover) && <Outlines thickness={selected ? 2 : 1.3} color={selected ? "#ff671d" : "#788596"} />}
+        roughness={metallic ? 0.39 : 0.54} emissive={hot ? "#171006" : "#000000"} />
+      {bodyMode && (selected || hot) && <Outlines thickness={selected ? 2 : 1.3} color={selected ? "#ff671d" : "#788596"} />}
+      {picked.map(({ element }) => <Highlight key={`${element.kind}:${element.id}`} solid={solid} element={element} />)}
+      {over?.body === part.id && !picked.some(p => samePick(p, over)) &&
+        <Highlight solid={solid} element={over.element} hover />}
     </mesh>
     {selected && editor.tool !== "select" && !editor.preview &&
       <TransformControls object={mesh} mode={editor.tool} size={0.82} onMouseUp={finish}
@@ -153,7 +162,12 @@ export class GraphicsBoundary extends Component<{ children: ReactNode }, { faile
 type Props = { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean };
 export default function Viewport({ editor, view, choose, grid, axes }: Props) {
   const [rotation, orient] = useState(() => new T.Quaternion());
+  const [hovered, setHover] = useState<Pick>();
+  const hover = useCallback((item?: Pick) => setHover(old => samePick(old, item) ? old : item), []);
   const parts = editor.project.parts.filter(p => p.visible && (!editor.isolated || editor.part?.id === p.id));
+  const owner = hovered && parts.find(p => p.id === hovered.body);
+  const over = owner && hovered && hovered.element.kind === editor.mode &&
+    editor.scene.get(owner.id)?.topology[hovered.element.kind][hovered.element.id] === hovered.element ? hovered : undefined;
   const sketches = editor.isolated ? [] : editor.project.sketches.filter(s => s.visible && !s.archived);
   const up: Vector = view === "Top" ? [0, 1, 0] : view === "Bottom" ? [0, -1, 0] : [0, 0, 1];
   const gridRotation: Vector = ["Left", "Right"].includes(view) ? [0, 0, Math.PI / 2]
@@ -162,7 +176,8 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
     <Canvas key={view} orthographic={view !== "Perspective"} shadows="percentage" frameloop="demand" dpr={[1, 2]}
       camera={{ up, fov: 35, near: 0.01, far: 1000000, position: [140, -200, 160] }}
       gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
-      onPointerMissed={() => editor.select("")}>
+      onPointerMissed={() => { if (editor.mode === "body") editor.select(""); }}>
+      {editor.mode !== "body" && <Picking editor={editor} hover={hover} />}
       <Rig key={editor.frame} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} />
       <StudioLight />
       {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
@@ -177,9 +192,22 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
       {sketches.map(s => <WorldSketch key={`sketch:${s.id}`} sketch={s} />)}
       {parts.map(p => {
         const solid = editor.scene.get(p.id);
-        return solid && <Body key={p.id} part={p} solid={solid} editor={editor} />;
+        return solid && <Body key={p.id} part={p} solid={solid} editor={editor} over={over} />;
       })}
     </Canvas>
     <Compass rotation={rotation} choose={choose} />
+    <div className="pick-tools" inert={editor.busy || !!editor.preview}>
+      <select aria-label="Selection mode" value={editor.mode}
+        onChange={event => { hover(); editor.changeMode(event.target.value as Editor["mode"]); event.target.blur(); }}>
+        <option value="body">Body · 1</option><option value="face">Face · 2</option>
+        <option value="edge">Edge · 3</option><option value="vertex">Vertex · 4</option>
+      </select>
+      {editor.mode !== "body" && <button aria-pressed={editor.multi}
+        title="Toggle multiple selection (Shift or Ctrl)" onClick={() => editor.setMulti(!editor.multi)}>Multi</button>}
+    </div>
+    {editor.mode !== "body" && <div className="pick-status" role="status">
+      {over ? `Hover: ${owner?.name} · ${over.element.kind}` : editor.lost ||
+        (editor.picks.length ? `${editor.picks.length} selected · ${editor.part?.name}` : `Pick a ${editor.mode}`)}
+    </div>}
   </GraphicsBoundary>;
 }
