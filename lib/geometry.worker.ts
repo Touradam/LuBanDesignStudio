@@ -17,7 +17,7 @@ self.onmessage = async ({ data }: MessageEvent<{ token: number } & ({ jobs: Job[
       try { return engine.build(recipe); }
       catch (err) { throw Error(`${name}: ${message(err)} Check profile spacing and dimensions.`); }
     });
-    const transfer = solids.flatMap(s => [s.positions.buffer, s.normals.buffer, s.indices.buffer]);
+    const transfer = solids.flatMap(s => [s.positions.buffer, s.normals.buffer, s.indices.buffer, s.topology.lines.buffer]);
     self.postMessage({ token, result: solids }, { transfer });
   } catch (error) {
     self.postMessage({ token, error: message(error) });

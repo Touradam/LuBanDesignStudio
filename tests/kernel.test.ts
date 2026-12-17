@@ -4,6 +4,7 @@ import { OcctKernel } from "occt-wasm";
 import { adapter, type SolidKernel } from "../lib/kernel";
 import { box, current, cylinder } from "../lib/model";
 import { sample } from "../lib/sample";
+import { triangleFace } from "../lib/topology";
 
 let occt: OcctKernel;
 let kernel: SolidKernel;
@@ -55,5 +56,48 @@ test("every starter part regenerates with complete, in-bounds mesh data", () => 
     assert.equal(normals.length, positions.length);
     assert.ok(indices.every(i => i < positions.length / 3));
   }
+  assert.equal(occt.shapeCount, 0);
+});
+
+test("box topology maps both triangles of every mathematical face and all adjacent edges", () => {
+  const { topology: t, volume, indices } = kernel.build(box(100, 60, 20));
+  assert.deepEqual([t.face.length, t.edge.length, t.vertex.length], [6, 12, 8]);
+  near(volume, 120000);
+  near(t.face.reduce((sum, f) => sum + f.area, 0), 18400);
+  t.face.map(f => f.area).sort((a, b) => a - b).forEach((a, i) => near(a, [1200, 2000, 6000][i >> 1]));
+  assert.equal(indices.length, 36);
+  for (const f of t.face) {
+    assert.equal(f.type, "plane");
+    assert.equal(f.count, 6);
+    assert.equal(f.edges.length, 4);
+    assert.equal(f.adjacent.length, 4);
+    assert.ok(f.edges.every(i => t.edge[i].faces.includes(f.id)));
+    assert.ok(f.centroid.some((v, i) => v * f.normal![i] > 0));
+    for (let i = 0; i < 2; i++) assert.equal(triangleFace(t, f.offset / 3 + i), f);
+  }
+  assert.ok(t.vertex.every(v => v.edges.length === 3 && v.faces.length === 3));
+  assert.ok(t.edge.every(e => e.type === "line" && e.vertices.length === 2 && e.count === 6));
+  assert.equal(occt.shapeCount, 0);
+});
+test("cylinder seam, closed circles, sphere poles and exact surface properties", () => {
+  const t = kernel.build(cylinder(50, 40)).topology;
+  assert.equal(t.face.length, 3);
+  const wall = t.face.find(f => f.type === "cylinder")!;
+  near(wall.area, 2 * Math.PI * 25 * 40); near(wall.radius!, 25);
+  const caps = t.face.filter(f => f.type === "plane");
+  assert.deepEqual(caps.map(f => f.normal![2]).sort(), [-1, 1]);
+  caps.forEach(f => near(f.area, 625 * Math.PI));
+  assert.equal(t.edge.filter(e => e.seam).length, 1);
+  const rims = t.edge.filter(e => !e.seam);
+  assert.equal(rims.length, 2);
+  for (const e of rims) {
+    assert.equal(e.type, "circle"); assert.ok(e.closed && !e.start && !e.end);
+    near(e.length, 50 * Math.PI); near(e.radius!, 25);
+    near(Math.abs(e.center![2]), 20);
+  }
+  const sphere = kernel.build({ kind: "Sphere", diameter: 50 }).topology;
+  assert.equal(sphere.face[0].type, "sphere");
+  assert.equal(sphere.edge.filter(e => e.degenerate && !e.count).length, 2);
+  assert.equal(sphere.edge.filter(e => e.seam).length, 1);
   assert.equal(occt.shapeCount, 0);
 });

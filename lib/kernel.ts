@@ -1,9 +1,11 @@
-import { OcctKernel, type BoundingBox, type ShapeHandle } from "occt-wasm";
+import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
+import { extractTopology, type Topology } from "./topology";
 import { shapeSchema, type Shape } from "./model";
 import { checkMeasure, withFace } from "./face";
 import { extent, type Prism } from "./extrusion";
 
 export interface Solid {
+  topology: Topology;
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
@@ -60,7 +62,8 @@ export function withPrism<T>(k: OcctKernel, { plane, parameters, region }: Prism
   });
 }
 
-export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: number, depth?: number): Solid {
+export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: number, depth?: number,
+  settings: TessellateOptions = { linearDeflection: 0.06, angularDeflection: 0.22 }): Solid {
   if (!k.isValid(handle) || k.getSubShapes(handle, "solid").length !== 1)
     throw Error("Operation did not produce one valid solid.");
   const volume = k.getVolume(handle);
@@ -69,14 +72,13 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
   const bounds = k.getBoundingBox(handle, { precise: true, useTriangulation: false });
   if (!Object.values(bounds).every(Number.isFinite) || bounds.xmax <= bounds.xmin ||
     bounds.ymax <= bounds.ymin || bounds.zmax <= bounds.zmin) throw Error("Invalid solid bounds.");
-  const { positions, normals, indices } = k.tessellate(handle, {
-    linearDeflection: 0.06, angularDeflection: 0.22,
-  });
+  const mesh = k.meshShape(handle, settings);
+  const { positions, normals, indices } = mesh;
   if (!indices.length || indices.length % 3 || !positions.length || positions.length % 3 ||
     normals.length !== positions.length || !indices.every(i => i < positions.length / 3) ||
     !positions.every(Number.isFinite) || !normals.every(Number.isFinite))
     throw Error("Invalid display mesh.");
-  return { positions, normals, indices, volume, bounds, profileArea };
+  return { positions, normals, indices, volume, bounds, profileArea, topology: extractTopology(k, handle, mesh) };
 }
 
 export function adapter(k: OcctKernel): SolidKernel {

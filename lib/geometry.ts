@@ -163,6 +163,8 @@ export class Geometry {
     let bytes = 0;
     for (const [key, solid] of [...this.cache].reverse()) {
       bytes += solid.positions.byteLength + solid.normals.byteLength + solid.indices.byteLength + 2 * key.length;
+      const { lines, face, edge, vertex } = solid.topology;
+      bytes += lines.byteLength + 1024 * (face.length + edge.length) + 512 * vertex.length;
       if (bytes > 96 * 1024 * 1024) this.cache.delete(key);
     }
     while (this.cache.size > 96) this.cache.delete(this.cache.keys().next().value!);
