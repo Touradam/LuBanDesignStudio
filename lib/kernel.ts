@@ -1,5 +1,6 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
+import { primitiveRole, sweepRoles } from "./provenance";
 import { shapeSchema, type Shape } from "./model";
 import { checkMeasure, withFace } from "./face";
 import { extent, type Prism } from "./extrusion";
@@ -50,15 +51,18 @@ function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   return k.translate(body, -w / 2, -d / 2, -h / 2);
 }
 
-export function withPrism<T>(k: OcctKernel, { plane, parameters, region }: Prism,
-  consume: (handle: ShapeHandle, area: number) => T) {
+export function withPrism<T>(k: OcctKernel, prism: Prism,
+  consume: (handle: ShapeHandle, area: number, roles: Map<number, string>) => T) {
+  const { plane, parameters, region } = prism;
   const { offset, vector } = extent(plane, parameters);
   return withFace(k, plane, region, offset, (face, area) => {
-    const handle = k.extrude(face, ...vector);
+    const bound = 2147483647;
+    const history = k.extrudeWithHistory(face, ...vector, k.subShapeHashes(face, "face", bound), bound);
+    const handle = history.result;
     const sides = [region.outer, ...region.holes].reduce((sum, loop) => sum + loop.edges.length, 0);
     if (k.getSubShapes(handle, "face").length !== sides + 2)
       throw Error("Extrusion lost a boundary wall or end cap.");
-    return consume(handle, area);
+    return consume(handle, area, sweepRoles(k, face, prism, offset, history));
   });
 }
 
@@ -81,15 +85,21 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
   return { positions, normals, indices, volume, bounds, profileArea, topology: extractTopology(k, handle, mesh) };
 }
 
-export function adapter(k: OcctKernel): SolidKernel {
+export function adapter(k: OcctKernel, settings?: TessellateOptions): SolidKernel {
   return {
     build(input) {
       if (input.kind === "Prism")
-        return withPrism(k, input, (handle, area) => readSolid(k, handle, area, input.parameters.depth));
+        return withPrism(k, input, (handle, area, roles) => {
+          const solid = readSolid(k, handle, area, input.parameters.depth, settings);
+          for (const f of solid.topology.face) f.role = roles.get(f.id);
+          return solid;
+        });
       const shape = shapeSchema.parse(input);
       const mark = k.checkpoint();
       try {
-        return readSolid(k, recipe(k, shape));
+        const solid = readSolid(k, recipe(k, shape), undefined, undefined, settings);
+        for (const f of solid.topology.face) f.role = primitiveRole(shape, f);
+        return solid;
       } finally {
         k.releaseSince(mark);
       }

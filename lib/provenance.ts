@@ -1,0 +1,59 @@
+import type { EvolutionData, OcctKernel, ShapeHandle, Vec3 } from "occt-wasm";
+import type { Prism } from "./extrusion";
+import type { Shape, Vector } from "./model";
+import { arc, polar, world } from "./sketch";
+import type { Face } from "./topology";
+
+const near = (p: Vec3, q: Vector) => Math.hypot(p.x - q[0], p.y - q[1], p.z - q[2]) <= 1e-7;
+
+// makeWire can replace edges to join their vertices. Match the *finished*
+// input face's trimmed curves in this build only, then use indexed history.
+export function sweepRoles(k: OcctKernel, face: ShapeHandle, { region, plane }: Prism, offset: number,
+  history: EvolutionData) {
+  const roles = new Map<number, string>();
+  if (history.firstShapeIndexed.length === 1) roles.set(history.firstShapeIndexed[0], "start");
+  if (history.lastShapeIndexed.length === 1) roles.set(history.lastShapeIndexed[0], "end");
+  const sources = [region.outer, ...region.holes].flatMap(loop => loop.edges.map(e => {
+    const role = `${loop === region.outer ? "outer" : "inner"}:${e.kind}:${e.id}`;
+    if (e.kind === "circle") return { role, center: world(plane, e.center, offset), radius: e.radius };
+    const curve = e.kind === "arc" && arc(e.a, e.through, e.b);
+    return { role, a: world(plane, e.a, offset), b: world(plane, e.b, offset),
+      mid: curve ? world(plane, polar(curve.center, curve.radius, curve.start + curve.sweep / 2), offset) : undefined };
+  }));
+  const inputs = k.getSubShapes(face, "edge").map(edge => {
+    const c = k.curveData(edge);
+    const a = k.curvePointAtParam(edge, c.first), b = k.curvePointAtParam(edge, c.last);
+    const mid = k.curvePointAtParam(edge, (c.first + c.last) / 2);
+    const matches = sources.filter(s => s.center
+      ? c.kind === "circle" && near(c.center, s.center) && Math.abs(c.radius - s.radius) <= 1e-7 && k.curveIsClosed(edge)
+      : (s.mid ? c.kind === "circle" && near(mid, s.mid) : c.kind === "line") &&
+        ((near(a, s.a) && near(b, s.b)) || (near(a, s.b) && near(b, s.a))));
+    return matches.length === 1 ? matches[0].role : undefined;
+  });
+  const generated = history.edgeGeneratedIndexed;
+  const assigned = new Set<number>();
+  for (let i = 0; i < generated.length;) {
+    const input = generated[i++], edge = generated[i++], count = generated[i++];
+    const role = inputs[edge];
+    if (input === 0 && role && count === 1 && generated[i] === 4) {
+      const id = generated[i + 1];
+      if (assigned.has(id)) roles.delete(id);
+      else roles.set(id, role);
+      assigned.add(id);
+    }
+    i += 2 * count;
+  }
+  return roles;
+}
+
+export function primitiveRole(s: Shape, f: Face) {
+  if (s.kind === "Sphere" && f.type === "sphere") return "sphere";
+  if (s.kind === "Cylinder" && f.type === "cylinder" && f.radius !== undefined) {
+    if (Math.abs(2 * f.radius - s.diameter) < 1e-7) return "barrel";
+    if (s.bore && Math.abs(2 * f.radius - s.bore) < 1e-7) return "bore";
+  }
+  if (s.kind === "Box" && (s.slots || s.rim || s.fillet)) return;
+  if (f.type !== "plane" || !f.normal) return;
+  const axis = f.normal.findIndex(x => Math.abs(x) > 1 - 1e-12);
+  if (axis >= 0) return `${"XYZ"[axis]}${f.normal[axis] > 0 ? "+" : "-"}`;
+}

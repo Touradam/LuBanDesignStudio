@@ -8,6 +8,7 @@ import { adapter, type Solid } from "../lib/kernel";
 import { addBody, box, commit, constrainedKey, current, decode, encode, jump, putExtrusion, putSketch,
   replace, storageKey, type Part } from "../lib/model";
 import { ProjectSlot } from "../lib/persistence";
+import { captureReference, resolveReference } from "../lib/references";
 import { automatic } from "../lib/relations";
 import { regions } from "../lib/regions";
 import { blank } from "../lib/sample";
@@ -43,6 +44,66 @@ function harness() {
   return { engine, calls };
 }
 const near = (x: number, y: number) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
+
+test("serialized prism references resolve after width/depth changes and reject replaced or ambiguous geometry", async () => {
+  const { engine } = harness();
+  const t = (await engine.build(project)).get("out")!.topology;
+  assert.deepEqual(t.face.map(f => f.role).sort(), ["end", ...[0, 1, 2, 3].map(i => `outer:line:e${i}`), "start"]);
+  const refs = [...t.face, ...t.edge, ...t.vertex].map(e => {
+    const ref = captureReference(project, body.id, t, e);
+    assert.ok(ref);
+    assert.deepEqual(ref.producer, { kind: "Extrusion", feature: "pad", sketch: "source", profile: feature.profile });
+    return ref;
+  });
+  const end = refs.find(r => r.roles.join() === "end")!;
+  const wide = putSketch(project, resize(drawing, 150));
+  for (const depth of [20, 50]) {
+    const next = putExtrusion(wide, { ...feature, parameters: { ...feature.parameters, depth } }, body);
+    const scene = await engine.build(next);
+    for (const ref of refs) {
+      const r = resolveReference(JSON.parse(JSON.stringify(ref)), next, scene);
+      assert.ok(r.status === "resolved");
+      if (r.element.kind === "face") {
+        const f = r.element;
+        assert.equal(f.role, ref.roles[0]);
+        if (f.role === "end") { near(f.centroid[2], depth); near(f.area, 9000); }
+        if (f.role === "outer:line:e0") { near(f.area, 150 * depth); near(f.centroid[1], 0); }
+      }
+    }
+  }
+  const ambiguous = structuredClone(t);
+  ambiguous.face.push({ ...t.face.find(f => f.role === "end")!, id: 6 });
+  const scene = new Map([[body.id, { topology: ambiguous }]]);
+  assert.equal(resolveReference(end, project, scene).status, "ambiguous");
+  assert.equal(resolveReference({ ...end, triangle: 1 }, project, scene).status, "unsupported");
+  assert.equal(resolveReference({ ...end, type: "sphere" }, project, await engine.build(project)).status, "incompatible");
+  const changed = { ...drawing, entities: plate(1) };
+  const other = putExtrusion(putSketch(current(base), changed),
+    { ...feature, profile: regions(changed.entities)[0].ref }, body);
+  assert.equal(resolveReference(end, other, await engine.build(other)).status, "missing");
+});
+
+test("exact inner wall and cap roles survive independent tessellation densities", () => {
+  const region = regions(plate(1))[0];
+  const recipe = { kind: "Prism", parameters: feature.parameters, plane: drawing.plane, region } as const;
+  const p = putExtrusion(putSketch(current(base), { ...drawing, entities: plate(1) }), { ...feature, profile: region.ref }, body);
+  const coarse = adapter(k, { linearDeflection: 0.4, angularDeflection: 0.5 }).build(recipe);
+  const fine = adapter(k, { linearDeflection: 0.01, angularDeflection: 0.08 }).build(recipe);
+  assert.ok(fine.indices.length > coarse.indices.length);
+  const wall = coarse.topology.face.find(f => f.role === "inner:circle:hole")!;
+  assert.equal(wall.type, "cylinder"); near(wall.area, Math.PI * 30 * 20);
+  near(coarse.topology.face.find(f => f.role === "start")!.area, 6000 - 225 * Math.PI);
+  const rims = wall.edges.map(i => coarse.topology.edge[i]).filter(e => e.closed);
+  assert.equal(rims.length, 2);
+  for (const rim of rims) near(rim.radius!, 15);
+  for (const e of [wall, ...rims]) {
+    const ref = captureReference(p, body.id, coarse.topology, e);
+    const r = resolveReference(ref, p, new Map([[body.id, fine]]));
+    assert.ok(r.status === "resolved");
+    assert.deepEqual(captureReference(p, body.id, fine.topology, r.element), ref);
+  }
+  assert.equal(k.shapeCount, 0);
+});
 
 test("sketch → extrusion → stable output; dimension, depth and display-only cache changes", async () => {
   const { engine, calls } = harness();

@@ -5,7 +5,7 @@ import type { Vector } from "./model";
 // by the scene's body key, so identical placed instances can share all buffers.
 export type Face = {
   kind: "face"; id: number; type: string; area: number; centroid: Vector; bounds: BoundingBox;
-  normal?: Vector; point?: Vector; radius?: number; boundaries: number;
+  normal?: Vector; point?: Vector; radius?: number; boundaries: number; role?: string;
   edges: number[]; adjacent: number[]; offset: number; count: number;
 };
 export type Edge = {
