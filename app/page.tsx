@@ -24,10 +24,7 @@ const views = ["Perspective", "Isometric", "Front", "Back", "Left", "Right", "To
 
 function Logo() {
   return <div className="brand">
-    <svg width="31" height="34" viewBox="0 0 32 36" fill="currentColor" aria-hidden>
-      <path d="M16 0 31 8.6v6.9L16 7 7 12.2v10.4l9 5.2 9-5.2v-3.4l6 3.4V26L16 35 1 26V8.6z" />
-      <path d="m10 14 6-3.5 15 8.6v1L25 17l-9-5v6.8l5.8 3.3L16 25.4l-6-3.5z" />
-    </svg>
+    <img src="/lu-ban-logo.png" alt="" width={39} height={36} />
     <strong>Lu Ban</strong>
   </div>;
 }
