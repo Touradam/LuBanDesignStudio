@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.3: standalone, single-user parametric sketching and solid modeling. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
+Phase 2.4: standalone, single-user parametric sketching, extrusion and topology inspection. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
 
 ## Run locally
 
@@ -46,6 +46,14 @@ Automatic rules apply only to newly created rectangles and consecutive polyline 
 4. To make a perforated plate, include a circle at (50, 30), radius 15, inside the original rectangle before extrusion. A 20 mm plate has about 105,862.83306 mm³ of material. Nested boundaries alternate material and void. Extrude separate islands one at a time.
 5. If a dependent profile changes identity, repair the draft or use **Review profiles** to choose each replacement explicitly. Nothing commits until every dependent solid succeeds. Cancel leaves the previous project intact. Hide a consumed sketch instead of archiving it.
 
+## Inspect a face, edge or vertex
+
+Use the viewport list or keys **1** through **4** for Body, Face, Edge and Vertex. Body selection is unchanged. In the other modes, click visible geometry. Shift, Ctrl or **Multi** toggles additional items. Click empty space or press Esc to clear. Dragging the camera does not select. Hidden, archived and isolated-away bodies are not selectable. Selection is not a project revision.
+
+The inspector reports kernel area, length, radius, centroid and a sample normal. Planar faces show one normal. Curved faces show the normal only at a point that lies on the trimmed face. Closed circles omit start and end. Coordinates are shown in the body frame and after the body’s placement. Lengths and areas follow mm or inches with the correct power. Two vertices report world distance. Two straight edges or two planar faces report the smaller unoriented angle, from 0° to 90°. Other pairs say they are unsupported.
+
+Supported persistent roles survive a rebuild: extrusion start and end caps, side faces tied to one source edge, primitive axis faces on an unmodified box, a cylinder barrel or bore, and a sphere. Seams, poles, fillets, pockets, slots and split faces stay runtime-only. If a role disappears or matches more than one element, the selection is cleared and the inspector says so. Triangle numbers are never saved.
+
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
@@ -57,10 +65,10 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 ## Milestones and verification
 
 - Planning: `docs/architecture.md` records the baseline, CAD and licensing comparison, contracts, security gates, risks and six-phase roadmap. `prisma/schema.prisma` defines the proposed PostgreSQL model. Prisma validation passed using `npm run schema:check` with a local placeholder `DATABASE_URL`. No migration, live database or authorization test was run.
-- Geometry: `lib/model.ts`, `sample.ts`, `commands.ts`, `kernel.ts`, `geometry.ts` and `geometry.worker.ts` define the document, starter, allowlisted edits and OCCT adapter. Worker output is disposable tessellation and mass properties. `scripts/notices.mjs` publishes kernel notices and source references at `/kernel-notices.txt` on build or dev startup. Check distribution obligations in the architecture plan before publishing.
+- Geometry: `lib/model.ts`, `sample.ts`, `commands.ts`, `kernel.ts`, `geometry.ts` and `geometry.worker.ts` define the document, starter, allowlisted edits and OCCT adapter. Worker output is disposable tessellation, topology metadata and mass properties. Live kernel handles stay in the worker. `scripts/notices.mjs` publishes kernel notices and source references at `/kernel-notices.txt` on build or dev startup. Check distribution obligations in the architecture plan before publishing.
 - Editor: `app/`, `components/` and the root Next.js, Tailwind and TypeScript configuration implement the workspace, responsive panels, project controls and browser persistence. The 20-body starter is an editable concept, not a functional electronic design or a rated seal.
 - Verification: `npm test` covers the real WASM kernel, data evolution, dependencies, drawing math, profiles, history and recovery. `npm run check` checks types and ESLint. `npm run build` checks production packaging. With a local server running, `npm run test:browser -- 3000` runs `tests/workspace.browser.ts` against that port. It uses the dev-only `playwright-core` driver with an existing Chrome installation, isolated browser contexts and a real download passed back into the file input. The test does not interact with the user's browser profile. Native OS picker interaction, physical touch devices and other browsers remain untested.
 
 ## Scope
 
-**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. General booleans, manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for the data contract, profile limits and local measurements. Reproduce the extrusion timings with `npx tsx tests/extrusion.bench.ts`.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. Face selection does not create sketches, fillets or booleans. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits and local measurements. Reproduce the extrusion timings with `npx tsx tests/extrusion.bench.ts`.
