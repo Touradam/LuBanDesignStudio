@@ -5,6 +5,8 @@ import { adapter, type SolidKernel } from "../lib/kernel";
 import { box, current, cylinder } from "../lib/model";
 import { sample } from "../lib/sample";
 import { triangleFace } from "../lib/topology";
+import { coordinates, measure, quantity } from "../lib/inspection";
+import type { Part } from "../lib/model";
 
 let occt: OcctKernel;
 let kernel: SolidKernel;
@@ -100,4 +102,24 @@ test("cylinder seam, closed circles, sphere poles and exact surface properties",
   assert.equal(sphere.edge.filter(e => e.degenerate && !e.count).length, 2);
   assert.equal(sphere.edge.filter(e => e.seam).length, 1);
   assert.equal(occt.shapeCount, 0);
+});
+
+test("inspection uses rigid assembly transforms, metric powers and unoriented plane/line angles", () => {
+  const shape = box(100, 60, 20);
+  const part: Part = { id: "p", material: "ABS", name: "Block", group: "Bodies", shape,
+    visible: true, position: [10, 20, 30], rotation: [0, 0, 90] };
+  const t = kernel.build(shape).topology;
+  const vertex = t.vertex.find(v => v.point.every(x => x > 0))!;
+  coordinates(part, vertex.point).forEach((x, i) => near(x, [-20, 70, 40][i]));
+  const side = t.face.find(f => f.role === "X+")!;
+  coordinates(part, side.normal!, true).forEach((x, i) => near(x, [0, 1, 0][i]));
+  const other: Part = { ...part, rotation: [0, 0, 0], position: [0, 0, 0] };
+  near(measure({ part, element: side }, { part: other, element: side })!.value, 90);
+  const edge = t.edge.find(e => Math.abs(e.length - 100) < 1e-6)!;
+  near(measure({ part, element: edge }, { part: other, element: edge })!.value, 90);
+  near(measure({ part, element: vertex }, { part: other, element: vertex })!.value, Math.hypot(70, 40, 30));
+  assert.equal(measure({ part, element: side }, { part, element: edge }), undefined);
+  near(side.area, 1200); near(edge.length, 100);
+  assert.equal(quantity(25.4, "in"), "1 in");
+  assert.equal(quantity(25.4 ** 2, "in", 2), "1 in²");
 });

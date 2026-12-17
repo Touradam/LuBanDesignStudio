@@ -10,6 +10,7 @@ import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
 import { featureId, orderFeatures, ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
 import { extents } from "../lib/placement";
+import { Inspection } from "./inspection";
 
 export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3 };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
@@ -273,7 +274,8 @@ export function Inspector({ editor: e, close, start, editSketch }: FeatureAction
       <button data-active={commands} onClick={() => toggle(true)}><Command />Commands</button>
       <IconButton title="Collapse inspector" icon={X} click={close} />
     </div>
-    <div className="panel-scroll" key={e.part?.id}>
+    <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
+      <Inspection editor={e} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
         : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} />}
     </div>

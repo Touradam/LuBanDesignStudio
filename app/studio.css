@@ -72,6 +72,12 @@ aside { display: flex; flex-direction: column; background: white; flex: none; z-
 .section h3 { display: flex; align-items: center; gap: 8px; font-weight: 620; font-size: 13px; margin-bottom: 13px; letter-spacing: -.02em; }
 .section h3 svg { color: #69737e; }
 .section h3 small { margin-left: auto; }
+.inspection { line-height: 1.6; overflow-wrap: anywhere; }
+.inspection dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin-top: 10px; }
+.inspection dt { color: #596475; }
+.inspection dd { text-align: right; font-variant-numeric: tabular-nums; font-weight: 550; }
+.pair-reading { padding: 9px; margin-bottom: 12px; border-radius: 7px; background: var(--color-accent-soft); }
+.pair-reading strong { display: block; margin-top: 3px; }
 .selected-name { gap: 10px; }
 .selected-name i { width: 37px; height: 37px; border-radius: 9px; background: var(--color-accent-soft); display: grid; place-items: center; color: #dd5414; flex: none; }
 .selected-name input { display: block; }

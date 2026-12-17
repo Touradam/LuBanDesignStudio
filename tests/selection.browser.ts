@@ -44,13 +44,20 @@ export async function selection(browser: Browser, url: string, touch = false) {
   const start = performance.now();
   await pick(0, 0); await wait("1 selected · Stock");
   console.log("Face click to selection including Playwright ms", Math.round(performance.now() - start));
+  if (!touch) {
+    await page.getByText("6,000 mm²", { exact: true }).waitFor();
+    await page.getByText("Role: Z+", { exact: true }).waitFor();
+  }
   await mode.selectOption("edge");
   await pick(0, 30); await wait("1 selected");
+  if (!touch) await page.getByText("100 mm", { exact: true }).waitFor();
   await mode.selectOption("vertex");
   await pick(-50, 30); await wait("1 selected");
+  if (!touch) await page.getByText("-50, 30, 10", { exact: true }).first().waitFor();
   if (touch) await page.getByRole("button", { name: "Multi", exact: true }).tap();
   else await page.keyboard.down("Shift");
   await pick(50, 30); await wait("2 selected");
+  if (!touch) await page.getByText("World distance: 100 mm", { exact: true }).waitFor();
   await pick(50, 30); await wait("1 selected");
   if (!touch) await page.keyboard.up("Shift");
   await pick(0, 40); await wait("Pick a vertex");
