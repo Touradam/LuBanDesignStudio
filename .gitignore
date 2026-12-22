@@ -2,6 +2,11 @@
 !/.gitignore
 !/README.md
 !/docs/
+!/.cursor/
+/.cursor/*
+!/.cursor/rules/
+/.cursor/rules/*
+!/.cursor/rules/*.mdc
 !/app/
 !/components/
 !/lib/
