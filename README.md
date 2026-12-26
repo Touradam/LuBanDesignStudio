@@ -97,6 +97,8 @@ Open **Parameters** beside **Create Sketch**. Create an input such as `Width` wi
 
 Use the same panel to change a driver or unlink it, keeping the current numeric value. Linked dimensions are identified by parameter name. Lengths, signed offsets, circle radii and diameters, angles, extrusion and blind Join/Cut depths, fillet radii and chamfer distances are supported. Reference measurements and Through All extents are not numeric drivers. See [grammar, limits and CAD bindings](docs/architecture.md#named-parameters-and-expressions).
 
+The [parametric enclosure V2 examination](docs/phase-2.5f-enclosure-validation.md) documents the editable example, three variants, geometry checks, local export commands and 100-edit stress run.
+
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
