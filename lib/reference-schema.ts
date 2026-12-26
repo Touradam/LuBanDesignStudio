@@ -3,7 +3,7 @@ import { identifier } from "./constraint-schema";
 
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier,
+  version: z.literal(1), body: identifier, state: identifier.optional(),
   producer: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.enum(["Box", "Cylinder", "Sphere"]) }),
     z.strictObject({ kind: z.literal("Extrusion"), feature: identifier, sketch: identifier,

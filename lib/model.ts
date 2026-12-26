@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, validateFeatures, type ExtrudeFeature } from "./features";
+import { featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, stepLimit, validateFeatures,
+  type ExtrudeFeature, type Modification } from "./features";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
 
@@ -70,7 +71,7 @@ export const projectSchema = legacyProject.extend({
     parts => new Set(parts.map(p => p.id)).size === parts.length, "Duplicate component ID."),
   sketches: z.array(sketchSchema).max(32).refine(
     items => new Set(items.map(s => s.id)).size === items.length, "Duplicate sketch ID."),
-  features: z.array(featureSchema).max(115),
+  features: z.array(featureSchema).max(115 + stepLimit),
 }).superRefine((project, ctx) => {
   try {
     validateFeatures(project);
@@ -89,7 +90,9 @@ const documentSchema = z.strictObject({
   format: z.literal("luban/5"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
-}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
+}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.")
+  .refine(doc => doc.revisions.every(r => !r.project.features.some(f => f.kind === "modify")),
+    "Join and Cut require luban/6.");
 export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
@@ -170,6 +173,16 @@ export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Pa
     parts: existing ? project.parts.map(p => p.id === body.id ? body : p) : [...project.parts, body],
     features: existing ? project.features.map(f => f === existing ? feature : f) : [...project.features, feature],
     sketches: existing ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
+  });
+}
+export function putModification(project: Project, feature: Modification): Project {
+  const old = project.features.find(f => f.kind === "modify" && f.target === feature.target);
+  if (old?.kind === "modify" && (old.body !== feature.body || old.inputs[1] !== feature.inputs[1]))
+    throw Error("Cannot move an existing operation to another body state.");
+  return projectSchema.parse({
+    ...project,
+    features: old ? project.features.map(f => f === old ? feature : f) : [...project.features, feature],
+    sketches: old ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
   });
 }
 export function putSketch(project: Project, sketch: Sketch): Project {

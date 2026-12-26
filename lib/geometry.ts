@@ -121,6 +121,7 @@ export class Geometry {
     const parents = new Set(project.sketches.flatMap(s => s.plane === "UV" ? [s.support.reference.body] : []));
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
+      if (f.kind === "modify") throw Error(`${f.name}: this evaluator does not support solid modification.`);
       if (f.kind === "sketch") {
         const s = sketches.get(f.target);
         if (s?.plane !== "UV") continue;
