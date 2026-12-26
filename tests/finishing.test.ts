@@ -6,7 +6,8 @@ import { adapter, readSolid } from "../lib/kernel";
 import { box, cylinder } from "../lib/model";
 import { primitiveRoles } from "../lib/provenance";
 import { finishingEdge } from "../lib/references";
-import { checkEdges } from "../lib/reference-schema";
+import { checkEdges, type EdgeRef } from "../lib/reference-schema";
+import { finishSolid, type FinishStep } from "../lib/finish-kernel";
 import { assembly, plate } from "./combine.fixture";
 
 let k: OcctKernel;
@@ -57,4 +58,37 @@ test("invalid, mixed, duplicate, split, degenerate or incompatible finish inputs
   assert.throws(() => finishingEdge(assembly(plate), "A", t, t.edge[0]), /unique/);
   const repeated = new Map([...roles].map(([i, role]) => [i, role.replace("-", "+")]));
   assert.throws(() => resolveEdges(k, stock, repeated, "A", "body:A", [{ ...ref, roles: ["X+", "Y+"] }]), /Ambiguous/);
+}));
+
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-9), `${a} != ${b}`);
+function fixture() {
+  const stock = k.makeBox(100, 60, 20);
+  const info = boxEdges(stock);
+  function apply(operation: FinishStep["operation"], size: number, edges: EdgeRef[]) {
+    const step: FinishStep = { body: "A", input: "body:A", target: "round", operation, propagation: "tangent", size, edges };
+    const { history, change } = finishSolid(k, stock, info.roles, step, 120000);
+    return { ...readSolid(k, history.result), change };
+  }
+  return { ...info, apply };
+}
+
+test("constant fillets: one long edge, four verticals, interacting corners and recovery", () => scoped(() => {
+  const { along, apply, refs, t } = fixture();
+  const one = along(100).slice(0, 1);
+  for (const r of [0, -1, 1e-6, Infinity, NaN, 25]) assert.throws(() => apply("fillet", r, one), /radius/);
+  for (const [edges, length] of [[one, 100], [along(20), 80]] as const) {
+    const s = apply("fillet", 5, edges);
+    near(s.volume, 120000 - length * 25 * (1 - Math.PI / 4));
+    const rounds = s.topology.face.filter(f => f.type === "cylinder");
+    assert.equal(rounds.length, edges.length);
+    assert.equal(s.topology.face.length, 6 + edges.length);
+    rounds.forEach(f => near(f.radius!, 5));
+  }
+  const corner = t.vertex[0].edges.map(i => refs[i]);
+  const s = apply("fillet", 3, corner);
+  assert.equal(s.change.affected, 3);
+  assert.equal(s.change.surfaces.length, 3);
+  assert.ok(s.topology.face.some(f => f.type === "sphere"));
+  near(apply("fillet", 3, corner.reverse()).volume, s.volume);
+  near(apply("fillet", 25, along(20).slice(0, 1)).volume, 120000 - 20 * 625 * (1 - Math.PI / 4));
 }));
