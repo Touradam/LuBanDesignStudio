@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import type { Editor } from "../use-editor";
 import { isDrawing, type Session } from "./use-sketch";
 import { Constraints } from "./constraints";
+import { supportLabel } from "../../lib/support";
 
 type Props = { session: Session; editor: Editor };
 function Placement({ session: s, editor: e }: Props) {
@@ -86,6 +87,11 @@ export function SketchInspector({ session: s, editor: e }: Props) {
       <span className="plane-tag">{s.sketch.plane}</span>
     </div>
     <div className="panel-scroll" ref={panel}>
+      {s.sketch.plane === "UV" && <div className="section">
+        <h3>Support <small>Read only</small></h3>
+        <p className="break-words">{supportLabel(e.project, s.sketch)}</p>
+        <p className="hint mt-1">Dashed teal edges mark the face. Draw anywhere on its U/V plane.</p>
+      </div>}
       {(isDrawing(s.tool) || s.tool === "move") && <Placement key={`${s.tool}:${e.units}`} session={s} editor={e} />}
       <Constraints s={s} e={e} />
       {s.selected.length > 0 && <div className="section">

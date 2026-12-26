@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
 import { applyProps, Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, Outlines, TransformControls } from "@react-three/drei";
 import * as T from "three";
@@ -115,13 +115,16 @@ function Rig({ view, parts, sketches, scene, orient, memory, frame }: Bookmark &
 }) {
   const [{ center, span }] = useState(() => bounds(parts, sketches, scene));
   const { camera, size, invalidate } = useThree();
-  const { get } = useThree();
+  const orbit = useRef<ComponentRef<typeof OrbitControls>>(null);
   const flat = !["Perspective", "Isometric"].includes(view);
   useLayoutEffect(() => {
     const previous = memory.current;
     const restore = previous?.view === view && previous.frame === frame;
-    const controls = get().controls;
-    if (restore) center.copy(previous.target);
+    const controls = orbit.current;
+    if (restore) {
+      center.copy(previous.target);
+      controls?.target.copy(center);
+    }
     const direction = new T.Vector3(...directions[view]).normalize();
     const available = Math.min(size.width, size.height < 600 ? size.height * 0.9 : size.height);
     const ratio = size.height / available;
@@ -136,11 +139,11 @@ function Rig({ view, parts, sketches, scene, orient, memory, frame }: Bookmark &
     orient(camera.quaternion.clone());
     invalidate();
     return () => {
-      const target = controls && "target" in controls && controls.target instanceof T.Vector3 ? controls.target : center;
+      const target = controls?.target ?? center;
       memory.current = { view, frame, target: target.clone(), position: camera.position.clone(), zoom: camera.zoom };
     };
-  }, [camera, center, span, view, size.width, size.height, orient, invalidate, memory, frame, get]);
-  return <OrbitControls makeDefault target={center} enableDamping={false} enableRotate={!flat}
+  }, [camera, center, span, view, size.width, size.height, orient, invalidate, memory, frame]);
+  return <OrbitControls ref={orbit} makeDefault target={center} enableDamping={false} enableRotate={!flat}
     minDistance={span * 0.04} maxDistance={span * 50} zoomToCursor
     mouseButtons={{ LEFT: flat ? T.MOUSE.PAN : T.MOUSE.ROTATE, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.PAN }}
     onChange={() => orient(camera.quaternion.clone())} />;

@@ -62,6 +62,7 @@ export function Board({ session: s, editor: e, attachment }: { session: Session;
   const { plane, entities } = s.sketch;
   const parent = attachment?.support.reference.body;
   const [outline] = useState(() => attachment && parent ? boundaryPaths(attachment, e.scene.get(parent)!) : []);
+  const paths = useMemo(() => outline.map(points => points.join(" ")), [outline]);
   const initial = useRef(entities);
   const fit = useCallback((items: Entity[], w: number, h: number) => {
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
@@ -147,7 +148,7 @@ export function Board({ session: s, editor: e, attachment }: { session: Session;
       {s.grid && <rect width="100%" height="100%" fill="url(#grid)" />}
       {attachment && <g aria-label="Supporting face boundaries" pointerEvents="none" fill="none"
         transform={`translate(${x0} ${y0}) scale(${zoom} ${-zoom})`} stroke="#177689" strokeDasharray="7 4" strokeWidth={1.8}>
-        {outline.map((path, i) => <polyline key={i} points={path.join(" ")} vectorEffect="non-scaling-stroke" />)}
+        {paths.map((points, i) => <polyline key={i} points={points} vectorEffect="non-scaling-stroke" />)}
       </g>}
       <line x1={0} x2={width} y1={y0} y2={y0} stroke="#d77367" />
       <line y1={0} y2={height} x1={x0} x2={x0} stroke="#3f9d83" />
