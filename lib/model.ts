@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canRetarget, featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, stepLimit, validateFeatures,
-  type ExtrudeFeature, type Modification } from "./features";
+  type Combine, type ExtrudeFeature, type Modification } from "./features";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
 
@@ -90,7 +90,8 @@ const documentSchema = z.strictObject({
   format: z.literal("luban/6"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
-}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
+}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.")
+  .refine(doc => !doc.revisions.some(r => r.project.features.some(f => f.kind === "combine")), "Combine requires luban/7.");
 export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
@@ -175,6 +176,13 @@ export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Pa
     features: existing ? project.features.map(f => f === existing ? feature : f) : [...project.features, feature],
     sketches: existing ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
   });
+}
+export function putCombine(project: Project, feature: Combine): Project {
+  const old = project.features.find(f => f.kind === "combine" && f.target === feature.target);
+  if (old?.kind === "combine" && (old.body !== feature.body || old.inputs[0] !== feature.inputs[0]))
+    throw Error("An existing Combine must keep its target and predecessor.");
+  return projectSchema.parse({ ...project, features: old
+    ? project.features.map(f => f === old ? feature : f) : [...project.features, feature] });
 }
 export function putModification(project: Project, feature: Modification): Project {
   const old = project.features.find(f => f.kind === "modify" && f.target === feature.target);
