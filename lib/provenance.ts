@@ -12,7 +12,7 @@ const near = (p: Vec3, q: Vector) => Math.hypot(p.x - q[0], p.y - q[1], p.z - q[
 
 // makeWire can replace edges to join their vertices. Match the *finished*
 // input face's trimmed curves in this build only, then use indexed history.
-export function sweepRoles(k: OcctKernel, face: ShapeHandle, { region, plane }: Prism, offset: number,
+export function sweepRoles(k: OcctKernel, face: ShapeHandle, { region, plane }: Pick<Prism, "plane" | "region">, offset: number,
   history: EvolutionData) {
   const roles = new Map<number, string>();
   if (history.firstShapeIndexed.length === 1) roles.set(history.firstShapeIndexed[0], "start");

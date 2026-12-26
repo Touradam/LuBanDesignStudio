@@ -5,7 +5,10 @@ import { finishSolid, type FinishChange, type FinishTiming } from "./finish-kern
 import { message, shapeSchema, type Shape } from "./model";
 import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
-import { checkMeasure, withFace } from "./face";
+import { checkMeasure, vector, withFace } from "./face";
+import { Vector3 } from "three";
+import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
+import { checkRevolution, type Revolution } from "./revolve";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
 export interface Solid {
@@ -27,7 +30,7 @@ export interface Solid {
   toolCenter?: [number, number, number];
 }
 export type DisplayMesh = Pick<Solid, "positions" | "normals" | "indices">;
-export type Recipe = Shape | Prism | Chain;
+export type Recipe = Shape | Prism | Revolution | Chain;
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
@@ -83,6 +86,31 @@ function sweep<T>(k: OcctKernel, prism: Prism,
     if (k.getSubShapes(handle, "face").length !== sides + 2)
       throw Error("Extrusion lost a boundary wall or end cap.");
     return consume(handle, area, sweepRoles(k, face, prism, offset, history));
+  });
+}
+
+function turn<T>(k: OcctKernel, input: Revolution,
+  consume: (handle: ShapeHandle, area: number, roles: Map<number, string>) => T) {
+  const u = checkRevolution(input);
+  const { angle, direction, region } = input;
+  const p = new Vector3(...world(input.plane, input.axis[0]));
+  const d = new Vector3(...vectorIn(input.plane, [...u, 0]));
+  let plane = frameOf(input.plane);
+  if (direction === "reverse") d.negate();
+  if (direction === "symmetric") {
+    const rotate = (v: Vector3) => v.applyAxisAngle(d, -angle / 2);
+    const basis = (v: XYZ) => rotate(new Vector3(...v)).toArray();
+    plane = { origin: rotate(new Vector3(...plane.origin).sub(p)).add(p).toArray(),
+      u: basis(plane.u), v: basis(plane.v), normal: basis(plane.normal) } satisfies Frame;
+  }
+  return withFace(k, plane, region, 0, (face, area) => {
+    const bound = 2147483647;
+    const axis = { point: vector(p.toArray()), direction: vector(d.toArray()) };
+    const h = k.revolveWithHistory(face, axis, angle, k.subShapeHashes(face, "face", bound), bound);
+    const c = k.getSurfaceCenterOfMass(face);
+    const radius = new Vector3(c.x, c.y, c.z).sub(p).cross(d).length();
+    checkMeasure(volume(k, h.result), area * radius * angle, "revolution volume");
+    return consume(h.result, area, sweepRoles(k, face, { region, plane }, 0, h));
   });
 }
 
@@ -205,6 +233,10 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
     if (index === roots.length) return evaluate(0);
     const { id, base } = roots[index];
     if (states.has(id)) throw Error(`Duplicate input ${id}.`);
+    if (base.kind === "Revolution") return turn(k, base, (handle, area, roles) => {
+      states.set(id, { handle, value: volume(k, handle), area, roles, changes: [], pairs: [] });
+      return buildRoot(index + 1);
+    });
     if (base.kind === "Prism") return withPrism(k, base, (handle, area, roles) => {
       const value = volume(k, handle);
       checkMeasure(value, area * base.parameters.depth, "base volume");
@@ -224,6 +256,12 @@ export function adapter(k: OcctKernel, settings?: TessellateOptions, timing?: Ti
   return {
     build(input) {
       if (input.kind === "Chain") return replay(k, input, settings, timing);
+      if (input.kind === "Revolution")
+        return turn(k, input, (handle, area, roles) => {
+          const solid = readSolid(k, handle, area, undefined, settings, timing);
+          for (const f of solid.topology.face) f.role = roles.get(f.id);
+          return solid;
+        });
       if (input.kind === "Prism")
         return withPrism(k, input, (handle, area, roles) => {
           const solid = readSolid(k, handle, area, input.parameters.depth, settings, timing);

@@ -1,5 +1,6 @@
 import type { OcctKernel, ShapeHandle } from "occt-wasm";
 import type { Prism } from "./extrusion";
+import type { Revolution } from "./revolve";
 import { checkMeasure } from "./face";
 import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
@@ -9,7 +10,7 @@ export type Step = Pick<Modification, "target" | "operation" | "parameters"> & P
 export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
 export type Action = Step | PairStep | FinishStep;
 export const actionId = (s: Action) => `${"tool" in s ? "combine" : "edges" in s ? "finish" : "modify"}:${s.target}`;
-export type Base = Shape | Prism;
+export type Base = Shape | Prism | Revolution;
 export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];
   steps: Action[]; preview?: boolean };
 export type BodyChange = { id: string; before: number; after: number; toolVolume: number; overlap: number };
