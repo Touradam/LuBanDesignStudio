@@ -16,7 +16,7 @@ test("native save restores dimensions, placements, revisions and redo cursor", (
 
 test("untrusted documents fail closed", () => {
   for (const bad of [
-    { ...doc, format: "luban/8" }, { ...doc, format: "luban/5", faceIndex: 1 }, { ...doc, faceIndex: 1 },
+    { ...doc, format: "luban/9" }, { ...doc, format: "luban/5", faceIndex: 1 }, { ...doc, faceIndex: 1 },
     { ...doc, index: 99 }, { ...doc, code: "run" },
     { ...doc, index: 0, revisions: [{ label: "Bad", project: { ...project, parts: [lid, lid] } }] },
   ]) assert.throws(() => decode(JSON.stringify(bad)));

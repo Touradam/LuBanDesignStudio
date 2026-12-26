@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
-import { box, cylinder, projectSchema, putFinish, replace, type Part } from "../lib/model";
+import { box, combineKey, commit, current, cylinder, decode, encode, jump, projectSchema, putFinish, replace,
+  storageKey, type Part } from "../lib/model";
+import { regenerate } from "../lib/geometry";
+import { ProjectSlot } from "../lib/persistence";
+import { blank } from "../lib/sample";
 import { assembly, combine, featured, modify, part, plate, sketchOn } from "./combine.fixture";
 import { apply, byRoles, evaluator, finish } from "./finish.fixture";
 
@@ -116,4 +120,52 @@ test("one rim selection reports the full OCCT tangent contour and surviving plan
     assert.ok(s.topology.face.some(f => f.role === "Z+"));
     assert.ok(s.finishes!.at(-1)!.surfaces.includes(op === "fillet" ? "torus" : "cone"));
   }
+});
+
+test("v7 slot and primitive rounds survive migration; v8 validates inactive edges and exact revisions", async () => {
+  const engine = evaluator(k);
+  const base = assembly(plate, part("B", cylinder(10, 40)), part("C", box(20, 20, 20, 2)));
+  const cut = combine(base, "subtract");
+  const legacy = commit(commit(blank(), "Base", base), "Cut", cut);
+  const raw = encode(legacy).replace("luban/8", "luban/7");
+  const slots = new Map([[combineKey, raw]]);
+  const store = { getItem: (key: string) => slots.get(key) ?? null, setItem: (key: string, text: string) => slots.set(key, text) };
+  const slot = new ProjectSlot();
+  assert.deepEqual(slot.read(store), legacy);
+  assert.ok(slot.legacy);
+  slot.accept(); slot.write(store, encode(legacy));
+  assert.equal(slots.get(combineKey), raw);
+  const rounded = await apply(engine, cut, "fillet", 5, long);
+  const resized = putFinish(rounded, { ...finish(rounded, "fillet"), size: 8 });
+  const bothEdges = await apply(engine, cut, "fillet", 8, t => [...long(t), ...byRoles("Y+", "Z+")(t)]);
+  const both = await apply(engine, bothEdges, "chamfer", 2, byRoles("Y+", "Z-"));
+  const renamed = putFinish(both, { ...finish(both, "chamfer"), name: "Lead-in", size: 3 });
+  const wider = replace(renamed, { ...plate, shape: box(150, 60, 20) });
+  const steps = [rounded, resized, bothEdges, both, renamed, wider];
+  const doc = steps.reduce((d, p, i) => commit(d, `Finish ${i}`, p), legacy);
+  const text = encode(doc);
+  assert.doesNotMatch(text, /"(indices|handle|triangle|edgeIndex|positions|finishFaces|hash)"/);
+  assert.throws(() => decode(text.replace("luban/8", "luban/7")), /require luban\/8/);
+  const loaded = decode(text);
+  assert.deepEqual(loaded, doc);
+  await engine.verifyHistory(loaded);
+  for (const i of [8, 7, 6, 5, 4, 3, 2, 3, 4, 5, 6, 7, 8]) {
+    const snapshot = jump(loaded, i);
+    assert.deepEqual(current(snapshot), i === 2 ? cut : steps[i - 3]);
+    const w = i === 8 ? 150 : 100, count = i < 3 ? 0 : i < 5 ? 1 : 2;
+    const r = i === 3 ? 5 : 8, d = i < 6 ? 0 : i === 6 ? 2 : 3;
+    near((await regenerate(snapshot, engine)).scene.get("A")!.volume,
+      w * (1200 - count * r ** 2 * (1 - Math.PI / 4) - d ** 2 / 2) - 500 * Math.PI);
+  }
+  const corrupt = structuredClone(doc);
+  finish(corrupt.revisions[3].project, "fillet").edges[0].roles = ["X+", "X-"];
+  await assert.rejects(engine.verifyHistory(decode(JSON.stringify(corrupt))), /Revision 4:.*Missing edge/);
+  const invalid = structuredClone(doc);
+  finish(invalid.revisions[3].project, "fillet").edges[0].body = "B";
+  assert.throws(() => decode(JSON.stringify(invalid)), /one target/);
+  slot.write(store, text);
+  const bad = putFinish(wider, { ...finish(wider, "fillet"), size: 100 });
+  await assert.rejects(regenerate(commit(doc, "Bad", bad), engine).then(next => slot.write(store, next.text)), /radius/);
+  assert.equal(slots.get(storageKey), text);
+  assert.equal(slots.get(combineKey), raw);
 });

@@ -107,8 +107,8 @@ test("native sequential history replays every individual step and branches safel
   doc = commit(doc, "Blind", recess);
   const raw = encode(doc);
   assert.doesNotMatch(raw, /"(positions|indices|topology|handle|faceIndex|triangle)"/);
-  assert.throws(() => decode(raw.replace("luban/7", "luban/5")), /require luban\/6/);
-  const v6 = raw.replace("luban/7", "luban/6");
+  assert.throws(() => decode(raw.replace("luban/8", "luban/5")), /require luban\/6/);
+  const v6 = raw.replace("luban/8", "luban/6");
   const slots = new Map([[modificationKey, v6]]);
   const store = { getItem: (key: string) => slots.get(key) ?? null, setItem: (key: string, value: string) => slots.set(key, value) };
   const slot = new ProjectSlot();

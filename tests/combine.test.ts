@@ -150,7 +150,7 @@ test("shared tool states appear once per worker program; later tool steps do not
   assert.equal((await engine.build(later)).get("A"), previous);
 });
 
-test("v7 preserves input states, operation edits, retention and dimensions across undo, redo and failed import", async () => {
+test("v7 migration preserves input states, operation edits, retention and dimensions across undo, redo and failed import", async () => {
   const { engine } = harness();
   const base = assembly(plate, block);
   const f = pair(base, "union");
@@ -163,7 +163,8 @@ test("v7 preserves input states, operation edits, retention and dimensions acros
   const history = projects.reduce((doc, p, i) => commit(doc, `Step ${i}`, p), blank());
   const raw = encode(history);
   assert.doesNotMatch(raw, /"(indices|positions|topology|handle|matrix|toolMesh)"/);
-  assert.throws(() => decode(raw.replace("luban/7", "luban/6")), /Combine requires/);
+  assert.throws(() => decode(raw.replace("luban/8", "luban/6")), /Combine requires/);
+  assert.deepEqual(decode(raw.replace("luban/8", "luban/7")), history);
   const loaded = decode(raw);
   assert.deepEqual(loaded, history);
   await engine.verifyHistory(loaded);
