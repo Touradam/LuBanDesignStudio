@@ -2,7 +2,7 @@ import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions 
 import { extractTopology, type Topology } from "./topology";
 import { evolveFaces, primitiveRole, sweepRoles } from "./provenance";
 import { message, shapeSchema, type Shape } from "./model";
-import { combine, volume, type Chain, type Change } from "./boolean";
+import { combine, preciseBounds, volume, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
 import { checkMeasure, withFace } from "./face";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
@@ -87,9 +87,7 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
   const volume = k.getVolume(handle);
   if (!Number.isFinite(volume) || volume <= 0) throw Error("Invalid solid volume.");
   if (profileArea !== undefined && depth !== undefined) checkMeasure(volume, profileArea * depth, "extrusion volume");
-  const bounds = k.getBoundingBox(handle, { precise: true, useTriangulation: false });
-  if (!Object.values(bounds).every(Number.isFinite) || bounds.xmax <= bounds.xmin ||
-    bounds.ymax <= bounds.ymin || bounds.zmax <= bounds.zmin) throw Error("Invalid solid bounds.");
+  const bounds = preciseBounds(k, handle);
   const started = timing && performance.now();
   const mesh = k.meshShape(handle, settings);
   if (timing) timing.tessellation += performance.now() - started!;

@@ -1,12 +1,13 @@
 import type { OcctKernel, ShapeHandle } from "occt-wasm";
 import type { Prism } from "./extrusion";
 import { checkMeasure } from "./face";
-import type { Modification } from "./features";
+import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
 
 export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region">;
 export type Chain = { kind: "Chain"; base: Shape | Prism; steps: Step[]; preview?: boolean };
-export type Change = { id: string; before: number; after: number; depth: number; overlap: number };
+export type BodyChange = { id: string; before: number; after: number; toolVolume: number; overlap: number };
+export type Change = BodyChange & { depth: number };
 
 export function volume(k: OcctKernel, handle: ShapeHandle) {
   const value = k.getVolume(handle);
@@ -15,34 +16,63 @@ export function volume(k: OcctKernel, handle: ShapeHandle) {
   return value;
 }
 
+export function preciseBounds(k: OcctKernel, h: ShapeHandle) {
+  const b = k.getBoundingBox(h, { precise: true, useTriangulation: false });
+  if (!Object.values(b).every(Number.isFinite) || b.xmax <= b.xmin || b.ymax <= b.ymin || b.zmax <= b.zmin)
+    throw Error("Invalid solid bounds.");
+  return b;
+}
+
 // All returned handles live within the caller's withPrism checkpoint.
 export function combine(k: OcctKernel, stock: ShapeHandle, tool: ShapeHandle, step: Step,
   before: number, depth: number, preview: boolean) {
+  checkMeasure(volume(k, tool), step.region.area * depth, "tool volume");
+  const result = booleanResult(k, stock, tool, step.operation, step.target, before, preview);
+  return { ...result, change: { ...result.change, depth } };
+}
+
+// The enclosing evaluation owns the inputs, intermediate common and result.
+export function booleanResult(k: OcctKernel, stock: ShapeHandle, tool: ShapeHandle,
+  op: Combine["operation"] | Step["operation"], id: string, before: number, preview = false) {
   const toolVolume = volume(k, tool);
-  checkMeasure(toolVolume, step.region.area * depth, "tool volume");
+  const a = preciseBounds(k, stock), b = preciseBounds(k, tool);
+  const join = op === "join" || op === "union";
+  if (op === "union") {
+    // OCCT distanceBetween can round a positive sub-confusion gap to zero.
+    const gap = Math.max(a.xmin - b.xmax, b.xmin - a.xmax, a.ymin - b.ymax, b.ymin - a.ymax,
+      a.zmin - b.zmax, b.zmin - a.zmax);
+    const roundoff = 64 * Number.EPSILON * Math.max(1, ...[...Object.values(a), ...Object.values(b)].map(Math.abs));
+    if (gap > roundoff) throw Error("Disconnected Union. Move the bodies into contact or overlap.");
+  }
   const intersection = k.common(stock, tool);
   const overlap = k.getVolume(intersection);
-  const tolerance = Math.max(1e-7, before * 1e-10);
+  const tolerance = Math.max(1e-7, (op === "intersect" ? Math.min(before, toolVolume) : before) * 1e-10);
   if (!k.isValid(intersection) || !Number.isFinite(overlap) || overlap < -tolerance ||
-    overlap > Math.min(before, toolVolume) + tolerance) throw Error("Unreliable tool intersection. Check the profile.");
-  const join = step.operation === "join";
+    overlap > Math.min(before, toolVolume) + tolerance) throw Error("Unreliable tool intersection. Check dimensions and placement.");
   if (!join && overlap <= tolerance)
-    throw Error("Cut misses the target. Check direction, depth and profile location.");
-  if (!join && before - overlap <= tolerance) throw Error("Cut would remove the complete body.");
-  if (join && toolVolume - overlap <= tolerance) throw Error("Join adds no material. Check direction or depth.");
+    throw Error(op === "cut" ? "Cut misses the target. Check direction, depth and profile location."
+      : "No measurable intersection. Move the tool into the target; contact alone is insufficient.");
+  if (!join && op !== "intersect" && before - overlap <= tolerance) throw Error("Cut would remove the complete target body.");
+  if (join && toolVolume - overlap <= tolerance) throw Error(op === "join" ? "Join adds no material. Check direction or depth."
+    : "Union adds no material. The tool is contained in the target.");
   const bound = 2147483647;
   const inputs = [stock, tool].flatMap(s => Array.from(k.subShapeHashes(s, "face", bound)));
-  const history = join ? k.fuseWithHistory(stock, tool, inputs, bound) : k.cutWithHistory(stock, tool, inputs, bound);
+  const history = op === "intersect" ? k.intersectWithHistory(stock, tool, inputs, bound)
+    : join ? k.fuseWithHistory(stock, tool, inputs, bound) : k.cutWithHistory(stock, tool, inputs, bound);
   if (k.subShapeCount(history.result, "solid") > 1)
-    throw Error(join ? "Disconnected Join. Reposition the sketch, extend the depth or choose New Body."
-      : "Cut splits the target into disconnected solids. Leave a material bridge.");
+    throw Error(op === "union" ? "Disconnected Union. Overlap the bodies or share a face, not just an edge or vertex."
+      : op === "intersect" ? "Intersection creates multiple solids. Adjust the overlap."
+      : join ? "Disconnected Join. Reposition the sketch, extend the depth or choose New Body."
+        : "Cut splits the target into disconnected solids. Leave a material bridge.");
   const after = volume(k, history.result);
-  const delta = join ? after - before : before - after;
+  preciseBounds(k, history.result);
+  const delta = op === "intersect" ? after : join ? after - before : before - after;
   const expected = join ? toolVolume - overlap : overlap;
-  if (delta <= tolerance || Math.abs(delta - expected) > Math.max(tolerance, expected * 1e-8))
+  if (delta <= tolerance || (op === "intersect" && after > Math.min(before, toolVolume) + tolerance)
+    || Math.abs(delta - expected) > Math.max(tolerance, expected * 1e-8))
     throw Error("Boolean volume mismatch. Check for nearly coincident faces or thin walls.");
-  const change: Change = { id: step.target, before, after, overlap, depth };
+  const change: BodyChange = { id, before, after, overlap, toolVolume };
   const material = preview ? (join ? k.cut(tool, stock) : intersection) : undefined;
   if (material !== undefined) checkMeasure(k.getVolume(material), delta, "preview material volume");
-  return { history, change, material };
+  return { history, change, material, intersection };
 }
