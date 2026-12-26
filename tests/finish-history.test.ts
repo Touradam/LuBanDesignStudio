@@ -7,7 +7,10 @@ import { regenerate } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
 import { blank } from "../lib/sample";
 import { assembly, combine, featured, modify, part, plate, sketchOn } from "./combine.fixture";
-import { apply, byRoles, evaluator, finish } from "./finish.fixture";
+import { apply, byRoles, driveWidth, evaluator, finish, mixed, mixedVolume } from "./finish.fixture";
+import { adapter } from "../lib/kernel";
+import { placement } from "../lib/placement";
+import { Vector3 } from "three";
 
 let k: OcctKernel;
 before(async () => { k = await OcctKernel.init(); });
@@ -168,4 +171,64 @@ test("v7 slot and primitive rounds survive migration; v8 validates inactive edge
   await assert.rejects(regenerate(commit(doc, "Bad", bad), engine).then(next => slot.write(store, next.text)), /radius/);
   assert.equal(slots.get(storageKey), text);
   assert.equal(slots.get(combineKey), raw);
+});
+
+test("a constrained extrusion and a mixed mechanical history follow driving edits after reopening", async () => {
+  const engine = evaluator(k), { pad } = await featured(engine);
+  const p = await apply(engine, driveWidth(pad, 100), "fillet", 5, byRoles("end", "outer:line:p0"));
+  for (const w of [100, 150]) {
+    const scene = await engine.build(driveWidth(p, w));
+    const a = scene.get("A")!;
+    near(a.volume, w * (1200 - 25 * (1 - Math.PI / 4)));
+    const rounds = a.topology.face.filter(f => f.type === "cylinder");
+    assert.equal(rounds.length, 1); near(rounds[0].radius!, 5); near(rounds[0].centroid[0], w / 2 - 50);
+    near(rounds[0].bounds.ymin, -30);
+  }
+  const history = await mixed(engine);
+  const raw = encode(history), doc = decode(raw);
+  assert.deepEqual(doc, history);
+  const fresh = evaluator(k);
+  await fresh.verifyHistory(doc);
+  const scene = (await regenerate(doc, fresh)).scene;
+  near(scene.get("A")!.volume, mixedVolume(100));
+  const updated = driveWidth(current(doc), 150);
+  near((await fresh.build(updated)).get("A")!.volume, mixedVolume(150));
+  assert.deepEqual(finish(updated, "fillet").edges, finish(current(doc), "fillet").edges);
+  const chain = scene.programs.get("combine:mount")!;
+  assert.ok(chain.kind === "Chain");
+  assert.equal(chain.steps.length, 6);
+  const solids = [0.02, 0.15].map(linearDeflection =>
+    adapter(k, { linearDeflection, angularDeflection: linearDeflection * 3 }).build(chain));
+  assert.notEqual(solids[0].indices.length, solids[1].indices.length);
+  near(solids[0].volume, solids[1].volume);
+  assert.deepEqual(solids[0].finishes, solids[1].finishes);
+  const obsolete = fresh.preview(chain), accepted = fresh.preview(chain);
+  await assert.rejects(obsolete, /Cancelled/);
+  near((await accepted).volume, mixedVolume(100));
+});
+
+test("100 fresh radius and width edits preserve placement, edge identity and bounded caches after failure", async () => {
+  const engine = evaluator(k);
+  const stock: Part = { ...plate, position: [8, -31, 20], rotation: [23, -40, 7] };
+  const rounded = await apply(engine, assembly(stock), "fillet", 5, long);
+  const both = await apply(engine, rounded, "chamfer", 2, byRoles("Y+", "Z-"));
+  const f = finish(both, "fillet");
+  for (let i = 0; i < 100; i++) {
+    const w = 100 + i, size = 1 + i / 20;
+    if (!(i % 20)) await assert.rejects(engine.build(putFinish(both, { ...f, size: 45 })), /radius/);
+    const p = replace(putFinish(both, { ...f, size }), { ...stock, shape: box(w, 60, 20) });
+    const s = (await engine.build(p)).get("A")!;
+    near(s.volume, w * (1200 - size ** 2 * (1 - Math.PI / 4) - 2));
+    const round = s.topology.face.find(f => f.type === "cylinder")!;
+    near(round.radius!, size); near(round.bounds.ymin, -30); near(round.bounds.zmax, 10);
+    const bevel = s.topology.face.find(f => f.role === "bevel:chamfer:Y+:Z-")!;
+    const center = new Vector3(...bevel.centroid).applyMatrix4(placement(p.parts[0]));
+    near(center.distanceTo(new Vector3(0, 29, -9).applyMatrix4(placement(stock))), 0);
+    assert.deepEqual(finish(p, "fillet").edges, f.edges);
+    assert.ok(engine.cacheSize <= 96);
+    assert.equal(k.shapeCount, 0);
+  }
+  near((await engine.build(both)).get("A")!.volume, 119800 - 2500 * (1 - Math.PI / 4));
+  engine.dispose();
+  assert.equal(engine.cacheSize, 0);
 });
