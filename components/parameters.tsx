@@ -35,8 +35,11 @@ function proposed(project: Project, d: Draft, existing: boolean) {
     };
     const changes: Changes = existing ? { edit: [item] } : { create: [item] };
     const plan = preview(project.parameters, changes);
-    const bindings = [...project.bindings.filter(b => b.parameter !== d.id),
-      ...d.targets.map(target => ({ target, parameter: d.id }))];
+    // Keep surviving links in their original order. A value-only edit should
+    // have the same native representation as the equivalent API transaction.
+    const added = new Set(d.targets);
+    const retained = project.bindings.filter(b => b.parameter !== d.id || added.delete(b.target));
+    const bindings = [...retained, ...[...added].map(target => ({ target, parameter: d.id }))];
     const candidate = { ...project, parameters: plan.parameters, bindings };
     const names = new Map(plan.parameters.map(p => [p.id, p.name]));
     return { changes, bindings, candidate, plan, dependencies: plan.dependencies(d.id).map(id => names.get(id)),
@@ -62,7 +65,11 @@ export default function Parameters({ editor: e, close }: { editor: Editor; close
   const plan = evaluate(list);
   const computed = useMemo(() => proposed(project, draft, !!original), [project, draft, original]);
   const targets = useMemo(() => consumers(project), [project]);
-  const visible = targets.filter(c => c.dimension === draft.dimension && c.label.toLowerCase().includes(filter.toLowerCase()));
+  const visible = useMemo(() => {
+    const owned = new Set(project.bindings.filter(b => b.parameter === draft.id).map(b => b.target));
+    return targets.filter(c => c.dimension === draft.dimension && c.label.toLowerCase().includes(filter.toLowerCase()))
+      .sort((a, b) => Number(owned.has(b.target)) - Number(owned.has(a.target)));
+  }, [draft.dimension, draft.id, filter, project, targets]);
   const matched = list.filter(p => `${p.name} ${p.description ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   const compatible = units.filter(u => unitDimension(u) === draft.dimension);
   const used = original && (plan.usedBy(original.id).length || project.bindings.some(b => b.parameter === original.id));
