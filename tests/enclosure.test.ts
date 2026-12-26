@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
+import { regenerate } from "../lib/geometry";
 import type { Solid } from "../lib/kernel";
-import { Enclosure } from "./enclosure.fixture";
-import { evaluator } from "./finish.fixture";
+import { commit, current, decode, encode, jump, putFinish, storageKey, type Project } from "../lib/model";
+import { ProjectSlot } from "../lib/persistence";
+import { drive, Enclosure, height } from "./enclosure.fixture";
+import { evaluator, finish } from "./finish.fixture";
 
 let kernel: OcctKernel, model: Enclosure;
 before(async () => {
@@ -154,4 +157,75 @@ test("enclosure: independent lid, zero overlap and six full-depth ventilation sl
   assert.equal(scene.attachments.size, 17);
   assert.equal(model.project.sketches.length, 18);
   assert.equal(model.project.features.length, 43);
+});
+
+async function edit(p: Project) {
+  const { doc, scene } = await regenerate(commit(model.doc, "Independent edit", p), model.engine);
+  const undo = jump(doc, model.doc.index);
+  assert.deepEqual(current(undo), model.project);
+  assert.deepEqual(current(jump(undo, doc.index)), p);
+  for (const id of ["baseRound", "inner", "lead", "lidRound"])
+    assert.deepEqual(finish(p, id).edges, finish(model.project, id).edges);
+  return { base: scene.get("base")!, lid: scene.get("lid")! };
+}
+
+test("enclosure A: a wider centered base leaves the cavity, port, mounts and lid independently dimensioned", async () => {
+  const { base, lid } = await edit(drive(model.project, "basePlan", "width", 140));
+  bounds(base, -70, 70, -40, 40, 0, 32);
+  bounds(face(base, "op:cavity:end"), -57, 57, -37, 37, 3, 3);
+  near(face(base, "outer:line:p1").centroid[0] - face(base, "op:cavity:outer:line:p1").centroid[0], 13);
+  bounds(face(base, "op:port:outer:line:p0"), -5, 5, -40, -37, 14, 14);
+  near(base.volume, baseVolume + 20 * 80 * 32);
+  mounts(base, 3); corners(base, 5, 0, 32, 140); corners(base, 2, 3, 32, 114, 74);
+  vents(lid, 32, 3);
+});
+
+test("enclosure B: fixed blind depth raises floor and bosses, lid follows rim", async () => {
+  const { base, lid } = await edit(height(model.project, "base", 42));
+  bounds(base, -60, 60, -40, 40, 0, 42);
+  near(face(base, "op:cavity:end").centroid[2], 13);
+  near(base.volume, baseVolume + 10 * (9600 - 25 * loss));
+  mounts(base, 13); corners(base, 5, 0, 42); corners(base, 2, 13, 42, 114, 74);
+  vents(lid, 42, 3);
+});
+
+test("enclosure C/D: independent boss and bore changes preserve centers and update one lead-in", async () => {
+  const boss = await edit(drive(model.project, "boss1Plan", "diameter", 10));
+  mounts(boss.base, 3, 5);
+  near(boss.base.volume, baseVolume + 72 * Math.PI);
+  const hole = await edit(drive(model.project, "bore1Plan", "diameter", 3.5));
+  mounts(hole.base, 3, 4, 1.75);
+  near(hole.base.volume, baseVolume - 6 * Math.PI * (1.75 ** 2 - 1.5 ** 2) - lead(1.75) + lead(1.5));
+});
+
+test("enclosure E: R6 outside and R2 inside leave a thinner diagonal wall", async () => {
+  const p = model.project;
+  const { base, lid } = await edit(putFinish(p, { ...finish(p, "baseRound"), size: 6 }));
+  near(base.volume, baseVolume - loss * 11 * 32);
+  corners(base, 6, 0, 32); corners(base, 2, 3, 32, 114, 74); corners(lid, 5, 32, 35);
+  const center = (r: number) => {
+    const f = base.topology.face.find(f => f.radius === r && f.bounds.xmin > 0 && f.bounds.ymin > 0)!;
+    return [f.bounds.xmin, f.bounds.ymin];
+  };
+  const [x, y] = center(6), [u, v] = center(2);
+  near(6 - 2 - Math.hypot(u - x, v - y), 4 - Math.SQRT2);
+});
+
+test("enclosure F: thicker lid preserves six clear vents without changing the base", async () => {
+  const { base, lid } = await edit(height(model.project, "lid", 5));
+  near(base.volume, baseVolume); vents(lid, 32, 5);
+});
+
+test("enclosure G: destroyed floor rejects the entire transaction without touching saved history", async () => {
+  const raw = encode(model.doc), saved = new Map([[storageKey, raw]]);
+  const store = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) };
+  const slot = new ProjectSlot(), doc = slot.read(store)!;
+  slot.accept();
+  const invalid = commit(doc, "Remove floor", height(current(doc), "base", 28));
+  await assert.rejects(regenerate(invalid, model.engine).then(next => slot.write(store, next.text)), /PCB boss 1.*(missing|disappeared|unsupported)/i);
+  assert.equal(saved.get(storageKey), raw);
+  const restored = decode(saved.get(storageKey)!);
+  assert.deepEqual(restored, model.doc);
+  const scene = await model.engine.build(current(restored));
+  near(scene.get("base")!.volume, baseVolume); vents(scene.get("lid")!, 32, 3);
 });

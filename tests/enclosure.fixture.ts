@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Constraint } from "../lib/constraint-schema";
 import { latestState } from "../lib/features";
 import type { Geometry } from "../lib/geometry";
-import { commit, current, putExtrusion, putFinish, putModification, putSketch, zero } from "../lib/model";
+import { commit, current, putExtrusion, putFinish, putModification, putSketch, zero, type Project } from "../lib/model";
 import { captureReference } from "../lib/references";
 import { regions } from "../lib/regions";
 import { automatic } from "../lib/relations";
@@ -15,6 +15,19 @@ import { circle, polygon } from "./profiles.fixture";
 
 export const product = "Lu Ban Electronic Enclosure V1";
 export const centers: XY[] = [[-46, -26], [46, -26], [46, 26], [-46, 26]];
+
+export function drive(p: Project, sketch: string, dimension: string, value: number) {
+  const s = p.sketches.find(s => s.id === sketch)!;
+  assert.ok(s.constraints.some(c => c.id === dimension && "value" in c));
+  const rules = s.constraints.map(c => c.id === dimension ? { ...c, value } : c);
+  return putSketch(p, { ...s, ...constrained(s.entities, rules) });
+}
+
+export function height(p: Project, body: string, depth: number) {
+  const f = p.features.find(f => f.kind === "extrude" && f.output === body);
+  assert.ok(f?.kind === "extrude");
+  return putExtrusion(p, { ...f, parameters: { ...f.parameters, depth } }, p.parts.find(b => b.id === body)!);
+}
 
 function constrained(entities: Entity[], constraints: Constraint[]) {
   const solved = solve(entities, constraints);
