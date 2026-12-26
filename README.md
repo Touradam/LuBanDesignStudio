@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.5B: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.5C: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, editable body-to-body Union, Subtract and Intersect, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -73,11 +73,20 @@ Supported: all six faces of plain boxes, extrusion start/end caps (including hol
 
 Face sketches suggest their support as target. Origin sketches with several bodies require a selection. Check the target name, group and preview. Retargeting is available only for a final operation with no dependents and a compatible earlier target state. It does not move the sketch. A disconnected Join needs a different profile, greater reach or **New Body**. Cuts must leave exactly one solid. One filled region per step can include inner loops. A split, missing or ambiguous support blocks dependent regeneration.
 
+## Combine independent solids
+
+1. Start a new project in mm. Add two plain boxes. In Dimensions and Position set A to 100 × 60 × 20 at (0, 0, 0) and B to 40 × 40 × 20 at (50, 0, 0). Select A and choose **Combine**. Confirm A as Target, then pick B as Tool in the viewport, body explorer or list. **Swap** reverses the order before creation.
+2. Check **Inputs**, **Changes**, **Common** and **Result**. Drag to orbit, right-drag to pan and scroll to zoom. The shared volume is 16,000 mm³. Expect 136,000 for Union, 104,000 for Subtract and 16,000 for Intersect. Swapping before Subtract gives 16,000. Measurements come from OCCT, not triangles. Cancel or Esc discards the preview.
+3. Choose **Subtract** and **Apply Combine**. The target keeps its name, placement and material. With **Keep Tool** off, B is hidden, not deleted. Select B in the explorer and change Width to 50. The target should now measure 100,000 mm³. Undo, redo, download and reopen to check the relationship.
+4. Edit the Combine entry under **Body history** to rename it, change operation, select another earlier tool or change retention. The target and predecessor stay fixed. Keep Tool respects ordinary visibility. Any unchecked use hides a shared tool. **Restore tool** shows it and enables Keep Tool for every use in one revision.
+
+The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
+
 ## Keep work safe
 
-One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
+One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/6` stores editable recipes, ordered feature inputs and extent intent, semantic face supports, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/5` migrate explicitly with historical extrusions preserved as New Body. Earlier browser slots remain intact. **Older releases cannot open v6 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v6 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/7` stores editable recipes, ordered feature inputs, tool retention, extents, semantic face supports, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/6` migrate explicitly. Existing New Body, Join and Cut features retain their original meaning. Earlier browser slots remain intact. **Older releases cannot open v7 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v7 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
@@ -90,4 +99,4 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 
 ## Scope
 
-**2D** is an inspection view; **Create Sketch** enters drawing mode. Up to 32 Join/Cut steps per project. Modified bodies cannot be duplicated. No suppression, feature reordering, multi-solid results, arbitrary body booleans or selective fillets. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits, mathematical checks and measurements. Run `npx tsx tests/modifications.bench.ts` for sequential modeling, `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Up to 32 total Join, Cut and Combine steps per project. One target and one tool per Combine. Modified bodies cannot be duplicated. No suppression, feature reordering, multi-solid results or selective fillets. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits, mathematical checks and measurements. Run `npx tsx tests/combine.bench.ts` for body operations, `npx tsx tests/modifications.bench.ts` for sequential modeling, `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
