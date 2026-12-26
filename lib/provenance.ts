@@ -3,6 +3,9 @@ import type { Prism } from "./extrusion";
 import type { Shape, Vector } from "./model";
 import { arc, polar, world } from "./sketch";
 import type { Face } from "./topology";
+import { checkRigid } from "./placement";
+import { checkMeasure } from "./face";
+import { volume } from "./boolean";
 
 const near = (p: Vec3, q: Vector) => Math.hypot(p.x - q[0], p.y - q[1], p.z - q[2]) <= 1e-7;
 
@@ -61,10 +64,21 @@ export function primitiveRole(s: Shape, f: Face) {
 // OCCT 5.28 reports unchanged shapes by identity, modified ones as
 // [input, face, count, kind, index, ...]. Never pick one child of a split.
 export function evolveFaces(k: OcctKernel, history: EvolutionData, stock: ShapeHandle, tool: ShapeHandle,
-  previous: Map<number, string>, swept: Map<number, string>, feature: string) {
-  const sources = [previous, swept];
+  previous: Map<number, string>, swept: Map<number, string>, feature: string, prefix = `op:${feature}:`) {
+  return remap(k, history, [stock, tool], [previous, swept], prefix);
+}
+
+export function transformTool(k: OcctKernel, tool: ShapeHandle, matrix: number[], roles: Map<number, string>, before: number) {
+  checkRigid(matrix);
+  const bound = 2147483647;
+  const history = k.transformWithHistory(tool, matrix, k.subShapeHashes(tool, "face", bound), bound);
+  checkMeasure(volume(k, history.result), before, "rigid tool volume");
+  return { handle: history.result, roles: remap(k, history, [tool], [roles], "") };
+}
+
+function remap(k: OcctKernel, history: EvolutionData, handles: ShapeHandle[], sources: Map<number, string>[], prefix: string) {
   const next = new Map<number, string>(), claimed = new Set<number>();
-  const maps = [stock, tool].map(h => k.subShapesIndexed(history.result, h, "face")
+  const maps = handles.map(h => k.subShapesIndexed(history.result, h, "face")
     .map(id => new Set(id < 0 ? [] : [id])));
   const records = history.modifiedIndexed;
   for (let i = 0; i < records.length;) {
@@ -78,7 +92,7 @@ export function evolveFaces(k: OcctKernel, history: EvolutionData, stock: ShapeH
     const role = sources[input].get(source);
     for (const id of indices) {
       if (claimed.has(id)) next.delete(id);
-      else if (role && indices.size === 1) next.set(id, input ? `op:${feature}:${role}` : role);
+      else if (role && indices.size === 1) next.set(id, input ? prefix + role : role);
       claimed.add(id);
     }
   }));

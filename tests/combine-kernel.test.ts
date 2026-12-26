@@ -4,6 +4,10 @@ import { OcctKernel, type ShapeHandle } from "occt-wasm";
 import { booleanResult, volume } from "../lib/boolean";
 import type { Combine } from "../lib/features";
 import { readSolid } from "../lib/kernel";
+import { placement, relativePlacement } from "../lib/placement";
+import { transformTool } from "../lib/provenance";
+import { Vector3 } from "three";
+import { block, plate } from "./combine.fixture";
 
 let k: OcctKernel;
 before(async () => { k = await OcctKernel.init(); });
@@ -29,6 +33,30 @@ test("overlap conservation and both subtraction orders", () => scoped(() => {
   near(result(a, b, "intersect").volume, 16000);
   near(result(a, b, "subtract").volume, 104000);
   near(result(b, a, "subtract").volume, 16000);
+}));
+
+test("row-major rigid transforms agree with world-space placement and preserve unique tool faces", () => scoped(() => {
+  const base = k.translate(k.makeBox(100, 60, 20), -50, -30, -10);
+  const tool = k.translate(k.makeBox(20, 10, 40), -10, -5, -20);
+  const roles = new Map(k.getSubShapes(tool, "face").map((_, i) => [i, `face${i}`]));
+  const rotated = transformTool(k, tool, relativePlacement(plate, { ...block, position: [0, 0, 0],
+    rotation: [0, 0, 45] }), roles, 8000);
+  const cut = result(base, rotated.handle, "subtract");
+  near(cut.volume, 116000);
+  assert.equal(cut.topology.face.filter(f => Math.abs(Math.abs(f.normal?.[0] ?? 0) - Math.SQRT1_2) < 1e-9).length, 4);
+  const a = { ...plate, position: [9, -14, 8], rotation: [12, -23, 48] } as typeof plate;
+  const b = { ...block, position: [12, 8, -10], rotation: [-42, 25, 9] } as typeof block;
+  const moved = transformTool(k, tool, relativePlacement(a, b), roles, 8000);
+  const faces = k.getSubShapes(moved.handle, "face");
+  assert.equal(moved.roles.size, 6);
+  k.getSubShapes(tool, "face").forEach((h, i) => {
+    const c = k.getSurfaceCenterOfMass(h);
+    const id = [...moved.roles].find(([, role]) => role === `face${i}`)![0];
+    const d = k.getSurfaceCenterOfMass(faces[id]);
+    near(new Vector3(c.x, c.y, c.z).applyMatrix4(placement(b))
+      .distanceTo(new Vector3(d.x, d.y, d.z).applyMatrix4(placement(a))), 0);
+  });
+  assert.throws(() => transformTool(k, tool, [2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], roles, 8000), /frame/);
 }));
 
 test("cavity shells, containment and identical-body policies", () => scoped(() => {
