@@ -1,6 +1,6 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
-import { evolveFaces, primitiveRole, sweepRoles, transformTool } from "./provenance";
+import { evolveFaces, primitiveRole, primitiveRoles, sweepRoles, transformTool } from "./provenance";
 import { message, shapeSchema, type Shape } from "./model";
 import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
@@ -139,10 +139,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       solid.changes = next.changes;
       solid.pairs = next.pairs;
       solid.topology.state = "tool" in step ? id : step.target;
-      for (const face of solid.topology.face) {
-        const role = next.roles.get(face.id);
-        face.role = role === "primitive" && chain.base.kind !== "Prism" ? primitiveRole(chain.base, face) : role;
-      }
+      for (const face of solid.topology.face) face.role = next.roles.get(face.id);
       if (material !== undefined) {
         solid.delta = mesh(material);
         solid.original = mesh(stock);
@@ -202,7 +199,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       return buildRoot(index + 1);
     });
     const handle = recipe(k, shapeSchema.parse(base));
-    const roles = new Map(k.getSubShapes(handle, "face").map((_, i) => [i, "primitive"] as const));
+    const roles = primitiveRoles(k, base, handle);
     states.set(id, { handle, value: volume(k, handle), roles, changes: [], pairs: [] });
     return buildRoot(index + 1);
   }

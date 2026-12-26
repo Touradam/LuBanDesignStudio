@@ -49,7 +49,7 @@ export function sweepRoles(k: OcctKernel, face: ShapeHandle, { region, plane }: 
   return roles;
 }
 
-export function primitiveRole(s: Shape, f: Face) {
+export function primitiveRole(s: Shape, f: Pick<Face, "type" | "normal" | "radius">) {
   if (s.kind === "Sphere" && f.type === "sphere") return "sphere";
   if (s.kind === "Cylinder" && f.type === "cylinder" && f.radius !== undefined) {
     if (Math.abs(2 * f.radius - s.diameter) < 1e-7) return "barrel";
@@ -59,6 +59,20 @@ export function primitiveRole(s: Shape, f: Face) {
   if (f.type !== "plane" || !f.normal) return;
   const axis = f.normal.findIndex(x => Math.abs(x) > 1 - 1e-12);
   if (axis >= 0) return `${"XYZ"[axis]}${f.normal[axis] > 0 ? "+" : "-"}`;
+}
+
+// Assign axis roles before rotating the input or reversing a cavity wall.
+export function primitiveRoles(k: OcctKernel, shape: Shape, handle: ShapeHandle) {
+  const roles = new Map<number, string>();
+  k.getSubShapes(handle, "face").forEach((face, index) => {
+    const type = k.surfaceType(face);
+    const n = type === "plane" ? k.surfaceNormal(face, 0, 0) : undefined;
+    const surface = type === "cylinder" ? k.surfaceData(face) : undefined;
+    const role = primitiveRole(shape, { type, normal: n && [n.x, n.y, n.z],
+      radius: surface && "radius" in surface ? surface.radius : undefined });
+    if (role) roles.set(index, role);
+  });
+  return roles;
 }
 
 // OCCT 5.28 reports unchanged shapes by identity, modified ones as

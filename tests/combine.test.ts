@@ -4,7 +4,12 @@ import { OcctKernel } from "occt-wasm";
 import { Vector3 } from "three";
 import { Geometry } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { box, cylinder, putCombine, replace, type Part, type Vector } from "../lib/model";
+import { box, cylinder, putCombine, putExtrusion, putModification, putSketch, replace, zero,
+  type Part, type Project, type Vector } from "../lib/model";
+import { latestState } from "../lib/features";
+import { captureReference, resolveReference } from "../lib/references";
+import { resolveSupport } from "../lib/support";
+import { circle, polygon } from "./profiles.fixture";
 import { placement } from "../lib/placement";
 import { regions } from "../lib/regions";
 import { assembly, block, combine, pair, part, plate } from "./combine.fixture";
@@ -21,6 +26,84 @@ function harness() {
 }
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-9), `${a} != ${b}`);
 const drill = part("B", cylinder(10, 40));
+
+async function sketchOn(engine: Geometry, p: Project, body: string, role: string, id: string, x = 0, radius = 2) {
+  const scene = await engine.build(p), t = scene.get(body)!.topology;
+  const face = t.face.find(f => f.role === role);
+  assert.ok(face, `No ${role}: ${t.face.map(f => f.role)}`);
+  const ref = captureReference(p, body, t, face);
+  const { support } = resolveSupport(p, scene, ref, scene.attachments);
+  return putSketch(p, { plane: "UV", id, name: id, support, visible: true, archived: false,
+    entities: [circle("disk", [x, 0], radius)], constraints: [] });
+}
+function modify(p: Project, body: string, id: string, depth: number, join = false) {
+  return putModification(p, { kind: "modify", target: id, name: id, body, operation: join ? "join" : "cut",
+    inputs: [`sketch:${p.sketches.at(-1)!.id}`, latestState(p.features, body)], profile: "circle:disk",
+    parameters: { mode: "one-sided", direction: join ? "positive" : "negative", depth } });
+}
+
+test("rotated tool floor follows its source; lost and ambiguous references never jump to other faces", async () => {
+  const { engine } = harness();
+  const tool = part("B", box(20, 12, 20), [5, 0, 12], [0, 0, 45]);
+  const cut = combine(assembly(plate, tool), "subtract");
+  const p = await sketchOn(engine, cut, "A", "tool:pair:B:Z-", "floor");
+  const old = await engine.build(p);
+  const a = old.attachments.get("floor")!;
+  near(a.body.origin[2], 2); near(a.body.u[1], Math.SQRT1_2); near(a.body.normal[2], 1);
+  assert.equal(a.support.sense, -1);
+  const updated = await engine.build(replace(p, { ...tool, position: [-6, 2, 15] }));
+  near(updated.attachments.get("floor")!.body.origin[0], -6);
+  near(updated.attachments.get("floor")!.body.origin[2], 5);
+  await assert.rejects(engine.build(replace(p, { ...tool, shape: box(20, 12, 60) })), /floor on A.*disappeared/);
+  const t = old.get("A")!.topology;
+  const fake = { ...t, face: [...t.face, { ...a.face, id: t.face.length }] };
+  assert.equal(resolveReference(a.support.reference, p, new Map([["A", { topology: fake }]])).status, "ambiguous");
+  near(old.get("A")!.volume, 120000 - 20 * 12 * 8);
+  const drilled = modify(p, "A", "drill", 4);
+  near((await engine.build(drilled)).get("A")!.volume, 118080 - 16 * Math.PI);
+});
+
+test("extruded target with boss and pocket accepts an independently modified tool and preserves histories", async () => {
+  const { engine } = harness();
+  const base = assembly(part("B", box(10, 10, 40), [-25, 0, 10]));
+  const entities = polygon([[-50, -30], [50, -30], [50, 30], [-50, 30]]);
+  const pad = putExtrusion(putSketch(base, { id: "outline", name: "Outline", plane: "XY", entities,
+    constraints: [], archived: false, visible: true }), { kind: "extrude", target: "base", output: "A",
+    inputs: ["sketch:outline"], profile: regions(entities)[0].ref,
+    parameters: { mode: "one-sided", depth: 20, direction: "positive" } }, { ...plate, shape: { kind: "Extrusion" } });
+  const boss = modify(await sketchOn(engine, pad, "A", "end", "bossSketch", 0, 10), "A", "boss", 10, true);
+  const pocket = modify(await sketchOn(engine, boss, "A", "end", "recessSketch", 25, 5), "A", "pocket", 6);
+  // A centered blind tool pocket would leave a loose slug. Opening the
+  // pocket at the side leaves a half-cylinder attached to the plate.
+  const loose = modify(await sketchOn(engine, pocket, "B", "Z+", "toolSketch"), "B", "toolPocket", 15);
+  await assert.rejects(engine.build(combine(loose, "subtract")), /splits/);
+  const tool = modify(await sketchOn(engine, pocket, "B", "Z+", "toolSketch", 5), "B", "toolPocket", 15);
+  const p = combine(tool, "subtract");
+  const scene = await engine.build(p);
+  near(scene.get("A")!.volume, 120000 + 850 * Math.PI - (2000 - 10 * Math.PI));
+  assert.equal(scene.get("A")!.changes!.length, 2);
+  assert.equal(scene.get("B")!.changes!.length, 1);
+  assert.equal(scene.get("A")!.pairs!.length, 1);
+  assert.equal(scene.get("A")!.topology.face.filter(f => f.role === "tool:pair:B:op:toolPocket:end").length, 1);
+  await sketchOn(engine, p, "A", "tool:pair:B:op:toolPocket:end", "island", 0, 1);
+});
+
+test("sequential union, two subtractions and a tool-cap supported blind cut follow tool edits", async () => {
+  const { engine } = harness();
+  const boss = part("B", box(20, 20, 10), [0, 0, 15]);
+  const base = assembly(plate, boss, part("C", cylinder(6, 40), [30, 0, 0]), part("D", cylinder(6, 40), [-30, 0, 0]));
+  const joined = combine(base, "union");
+  const p = combine(combine(joined, "subtract", "A", "C", "right"), "subtract", "A", "D", "left");
+  const finished = modify(await sketchOn(engine, p, "A", "tool:pair:B:Z+", "top"), "A", "blind", 4);
+  for (const w of [20, 30]) {
+    const scene = await engine.build(replace(finished, { ...boss, shape: box(w, 20, 10) }));
+    near(scene.get("A")!.volume, 120000 + w * 200 - 376 * Math.PI);
+    near(scene.attachments.get("top")!.world.origin[2], 20);
+    assert.equal(scene.get("A")!.pairs!.length, 3);
+  }
+  const same = combine(assembly(plate, { ...plate, id: "B", position: zero }), "intersect");
+  assert.ok((await engine.build(same)).get("A")!.topology.face.every(f => !f.role));
+});
 
 test("cylindrical through tool stays editable, invalidates geometry but not presentation or unrelated parts", async () => {
   const { engine, jobs } = harness();

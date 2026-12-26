@@ -1,6 +1,6 @@
-import { modifications, ownerOf, sourceId } from "./features";
+import { ownerOf, sourceId } from "./features";
 import type { Project } from "./model";
-import { referenceSchema, type Reference } from "./reference-schema";
+import { originalRole, referenceSchema, type Reference } from "./reference-schema";
 import type { Element, Topology } from "./topology";
 
 export { referenceSchema, type Reference };
@@ -25,10 +25,17 @@ const classification = (e: Element) => e.kind === "vertex" ? "vertex"
   : e.kind === "edge" && e.closed ? `closed:${e.type}` : e.type;
 
 function generators(project: Project, body: string, names?: string[]) {
-  const ids = new Set(names?.filter(r => r.startsWith("op:")).map(r => r.split(":")[1]));
-  if (ids.size) return modifications(project.features, body).filter(f => ids.has(f.target)).map(f => ({
-    feature: f.target, sketch: sourceId(f), operation: f.operation, profile: f.profile,
-  }));
+  const ids = new Set(names?.map(originalRole).filter(r => r.startsWith("op:")).map(r => r.split(":")[1]));
+  if (ids.size) return project.features.flatMap(f => f.kind === "modify" && ids.has(f.target)
+    && (f.body === body || names?.some(n => n.startsWith("tool:") && n.split(":")[2] === f.body))
+    ? [{ feature: f.target, sketch: sourceId(f), operation: f.operation, profile: f.profile }] : []);
+}
+
+function toolSources(project: Project, body: string, names?: string[]) {
+  const ids = new Set(names?.filter(r => r.startsWith("tool:")).map(r => r.split(":")[1]));
+  if (ids.size) return project.features.flatMap(f => f.kind === "combine" && f.body === body && ids.has(f.target)
+    ? [{ feature: f.target, body: f.tool, producer: producer(project, f.tool), operation: f.operation, input: f.inputs[1] }]
+    : []);
 }
 
 export function resolveReference(input: unknown, project: Project, scene: ReadonlyMap<string, { topology: Topology }>): Resolution {
@@ -37,7 +44,8 @@ export function resolveReference(input: unknown, project: Project, scene: Readon
   const ref = parsed.data, from = producer(project, ref.body);
   const t = scene.get(ref.body)?.topology;
   if (!from || !t) return { status: "missing" };
-  if (ref.state !== t.state || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
+  if (ref.state !== t.state || JSON.stringify(ref.tools) !== JSON.stringify(toolSources(project, ref.body, ref.roles))
+    || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
     return { status: "incompatible" };
   if (from.kind !== ref.producer.kind) return { status: "incompatible" };
   if (from.kind === "Extrusion" && ref.producer.kind === "Extrusion" &&
@@ -53,8 +61,9 @@ export function resolveReference(input: unknown, project: Project, scene: Readon
 export function captureReference(project: Project, body: string, t: Topology, e: Element): Reference | undefined {
   if (t[e.kind][e.id] !== e) return;
   const names = roles(t, e);
+  const generated = generators(project, body, names), tools = toolSources(project, body, names);
   const parsed = referenceSchema.safeParse({ version: 1, body, producer: producer(project, body),
-    ...(t.state && { state: t.state, generators: generators(project, body, names) }),
+    ...(t.state && { state: t.state }), ...(generated && { generators: generated }), ...(tools && { tools }),
     kind: e.kind, type: classification(e), roles: names });
   if (!parsed.success) return;
   const result = resolveReference(parsed.data, project, new Map([[body, { topology: t }]]));

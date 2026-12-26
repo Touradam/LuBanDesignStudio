@@ -6,7 +6,7 @@ import type { Combine, Modification } from "./features";
 import type { Region } from "./regions";
 import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
 import { resolveReference, type Reference } from "./references";
-import { supportSchema, type FaceSupport } from "./reference-schema";
+import { originalRole, supportSchema, type FaceSupport } from "./reference-schema";
 import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
 
@@ -61,7 +61,8 @@ export function supportLabel(project: Project, sketch: Sketch) {
   if (sketch.plane !== "UV") return sketch.plane;
   const ref = sketch.support.reference;
   const name = project.parts.find(p => p.id === ref.body)?.name;
-  const role = ref.roles[0].replace(/^op:[^:]+:/, "");
+  const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
+  if (ref.tools) return `${name} · ${ref.tools[0].operation} ${role.split(":")[0]}`;
   const generator = ref.generators?.[0];
   if (generator) return `${name} · ${generator.operation} ${role.split(":")[0]}`;
   return `${name} · ${role.includes(":") ? `${role.split(":")[0]} wall` : role}`;
@@ -86,20 +87,24 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   if (match.status !== "resolved") throw Error(`Supporting face ${match.status}. It may have split or disappeared. Restore its original profile and face type.`);
   const face = match.element;
   if (face.kind !== "face" || face.type !== "plane" || !face.normal || !(face.area > 0)) throw Error(unsupported);
-  const role = ref.roles[0].replace(/^op:[^:]+:/, "");
+  const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
   const n = new Vector3(...face.normal);
   let datum = frames.XY, u = new Vector3(1, 0, 0);
   let axis: Vector3;
-  const producer = ref.producer;
+  const tool = ref.tools?.[0];
+  const origin = tool ? project.parts.find(p => p.id === tool.body) : part;
+  if (!origin) throw Error("Missing original tool for this support.");
+  const intoTarget = (basis: Frame) => tool ? bodyFrame(part, placedFrame(origin, basis)) : basis;
+  const producer = tool?.producer ?? ref.producer;
   const generator = ref.generators?.[0];
   const source = generator?.sketch ?? (producer.kind === "Extrusion" ? producer.sketch : undefined);
   if (source) {
     const sketch = project.sketches.find(s => s.id === source);
     if (!sketch) throw Error("Missing source sketch.");
-    const basis = generator ? toolFrame(part, sketch, sourceFrames)
+    const basis = generator ? toolFrame(origin, sketch, sourceFrames)
       : sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frames[sketch.plane];
     if (!basis) throw Error("Missing upstream sketch frame.");
-    datum = basis;
+    datum = intoTarget(basis);
     axis = new Vector3(...datum.normal);
     if (role === "start" || role === "end") u = new Vector3(...datum.u);
     else {
@@ -109,11 +114,12 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
       axis = u.clone().cross(axis);
     }
   } else {
-    if (part.shape.kind !== "Box" || part.shape.rim || part.shape.slots || part.shape.fillet) throw Error(unsupported);
+    if (origin.shape.kind !== "Box" || origin.shape.rim || origin.shape.slots || origin.shape.fillet) throw Error(unsupported);
+    datum = intoTarget(frames.XY);
     const i = "XYZ".indexOf(role[0]);
-    axis = new Vector3().setComponent(i, role[1] === "+" ? 1 : -1);
-    if (i === 0) u.set(0, 1, 0);
-    if (axis.dot(n) < 0) throw Error("Inconsistent box orientation.");
+    axis = new Vector3(...[datum.u, datum.v, datum.normal][i]).multiplyScalar(role[1] === "+" ? 1 : -1);
+    u = new Vector3(...(i === 0 ? datum.v : datum.u));
+    if (axis.dot(n) * (tool?.operation === "subtract" ? -1 : 1) < 0) throw Error("Inconsistent box orientation.");
   }
   if (axis.clone().cross(n).length() > 1e-10) throw Error("Invalid supporting face orientation.");
   support.sense = axis.dot(n) < 0 ? -1 : 1;
