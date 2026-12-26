@@ -1,9 +1,9 @@
-import { constrainedKey, decode, extrusionKey, legacyKey, phaseTwoKey, storageKey } from "./model";
+import { constrainedKey, decode, extrusionKey, faceKey, legacyKey, phaseTwoKey, storageKey } from "./model";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
 // A session can replace only the exact slot it read or successfully wrote.
-// Never overwrite earlier slots; preserve rejected v5 bytes before autosave.
+// Never overwrite earlier slots; preserve rejected current bytes before autosave.
 export class ProjectSlot {
   private expected: string | null = null;
   private ready = false;
@@ -13,7 +13,7 @@ export class ProjectSlot {
 
   read(store: Store) {
     this.expected = store.getItem(storageKey);
-    this.raw = this.expected ?? store.getItem(extrusionKey) ?? store.getItem(constrainedKey)
+    this.raw = this.expected ?? store.getItem(faceKey) ?? store.getItem(extrusionKey) ?? store.getItem(constrainedKey)
       ?? store.getItem(phaseTwoKey) ?? store.getItem(legacyKey);
     this.legacy = this.expected === null && this.raw !== null;
     this.ready = true;

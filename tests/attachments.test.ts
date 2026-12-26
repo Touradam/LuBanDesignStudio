@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { addBody, box, commit, current, decode, encode, extrusionKey, jump, putExtrusion, putSketch,
+import { addBody, box, commit, current, decode, encode, extrusionKey, faceKey, jump, putExtrusion, putSketch,
   replace, storageKey, zero, type Part, type Project } from "../lib/model";
 import { ProjectSlot } from "../lib/persistence";
 import type { Extrusion } from "../lib/extrusion";
@@ -181,11 +181,21 @@ test("fresh v5 graph replay keeps sketch edits, parent placement and dependent s
   const parent = current(doc).parts.find(p => p.id === "plate")!;
   step("Move", replace(current(doc), { ...parent, position: [5, 6, 7] }));
   step("Rotate", replace(current(doc), { ...parent, position: [5, 6, 7], rotation: [90, 0, 0] }));
-  const opened = decode(encode(doc));
+  const raw = JSON.stringify({ ...doc, format: "luban/5" });
+  const slots = new Map([[faceKey, raw]]);
+  const store = { getItem: (key: string) => slots.get(key) ?? null,
+    setItem: (key: string, value: string) => { slots.set(key, value); } };
+  const slot = new ProjectSlot();
+  const opened = slot.read(store)!;
+  assert.ok(slot.legacy);
   assert.deepEqual(opened, doc);
   const fresh = new Geometry({ analyze: async items => regions(items),
     build: async jobs => jobs.map(j => adapter(k).build(j.recipe)), dispose() {} });
   await fresh.verifyHistory(opened);
+  slot.accept();
+  slot.write(store, encode(opened));
+  assert.equal(slots.get(faceKey), raw);
+  assert.deepEqual(decode(slots.get(storageKey)!), doc);
   for (const index of [9, 8, 7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
     const revision = jump(opened, index);
     const { scene } = await regenerate(revision, fresh);
