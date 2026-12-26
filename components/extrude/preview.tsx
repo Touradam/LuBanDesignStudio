@@ -4,18 +4,19 @@ import { OrbitControls, Edges } from "@react-three/drei";
 import { Vector3 } from "three";
 import { Geometry } from "../../lib/geometry";
 import type { Prism } from "../../lib/extrusion";
-import { extent } from "../../lib/extrusion";
-import type { Solid } from "../../lib/kernel";
+import type { Chain } from "../../lib/boolean";
+import type { DisplayMesh, Solid } from "../../lib/kernel";
 import { message } from "../../lib/model";
 import { frameOf, local, world } from "../../lib/sketch";
 import { GraphicsBoundary } from "../viewport";
 
 // Serial tail plus a short debounce. A superseded request cannot publish its
 // mesh, and an obsolete request still waiting behind the active one is skipped.
-export function usePreview(recipe?: Prism) {
+type Program = Prism | Chain;
+export function usePreview(recipe?: Program) {
   const [engine] = useState(() => new Geometry());
   const tail = useRef(Promise.resolve());
-  const [latest, show] = useState<{ recipe: Prism; solid?: Solid; error?: string }>();
+  const [latest, show] = useState<{ recipe: Program; solid?: Solid; error?: string }>();
   useEffect(() => () => engine.dispose(), [engine]);
   useEffect(() => {
     if (!recipe) return;
@@ -34,14 +35,29 @@ export function usePreview(recipe?: Prism) {
   return latest?.recipe === recipe ? latest : undefined;
 }
 
-function Model({ solid, recipe }: { solid: Solid; recipe: Prism }) {
+function Surface({ data, accent }: { data: DisplayMesh; accent?: string }) {
+  return <mesh>
+    <bufferGeometry>
+      <bufferAttribute attach="attributes-position" args={[data.positions, 3]} />
+      <bufferAttribute attach="attributes-normal" args={[data.normals, 3]} />
+      <bufferAttribute attach="index" args={[data.indices, 1]} />
+    </bufferGeometry>
+    <meshStandardMaterial color={accent ?? "#91aec2"} roughness={0.55} metalness={0.18}
+      transparent={!!accent} opacity={accent ? 0.74 : 1} polygonOffset={!!accent} polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
+    <Edges threshold={24} color={accent ? "#273341" : "#2d5068"} />
+  </mesh>;
+}
+type View = "Changes" | "Original" | "Result";
+function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: View }) {
   const { camera, size, invalidate } = useThree();
   const { bounds: b } = solid;
   const center = useMemo(() =>
     new Vector3(b.xmax + b.xmin, b.ymax + b.ymin, b.zmax + b.zmin).multiplyScalar(0.5), [b]);
   const span = Math.hypot(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin);
-  const { plane, parameters } = recipe;
-  const { signed } = extent(plane, parameters);
+  const step = recipe.kind === "Chain" ? recipe.steps.at(-1)! : recipe;
+  const { plane, parameters } = step;
+  const depth = parameters.mode === "through" ? solid.changes!.at(-1)!.depth : parameters.depth;
+  const signed = parameters.direction === "negative" ? -depth : depth;
   const [u, v] = local(plane, [center.x, center.y, center.z]);
   const origin = new Vector3(...world(plane, [u, v]));
   const previous = useRef<Vector3 | null>(null);
@@ -60,16 +76,10 @@ function Model({ solid, recipe }: { solid: Solid; recipe: Prism }) {
     <hemisphereLight intensity={1.65} />
     <directionalLight intensity={2} position={[4, -3, 7]} />
     <directionalLight intensity={1.3} position={[-4, 1, -3]} />
-    <mesh key={`${recipe.region.ref}:${parameters.mode}:${signed}`}>
-      <bufferGeometry>
-        <bufferAttribute attach="attributes-position" args={[solid.positions, 3]} />
-        <bufferAttribute attach="attributes-normal" args={[solid.normals, 3]} />
-        <bufferAttribute attach="index" args={[solid.indices, 1]} />
-      </bufferGeometry>
-      <meshStandardMaterial color="#91aec2" roughness={0.55} metalness={0.18} />
-      <Edges threshold={24} color="#2d5068" />
-    </mesh>
-    {(both ? [1, -1] : [Math.sign(signed)]).map(sign => <arrowHelper key={sign}
+    <Surface key={`${view}:${solid.volume}`} data={view === "Original" && solid.original ? solid.original : solid} />
+    {view === "Changes" && solid.delta && "operation" in step &&
+      <Surface data={solid.delta} accent={step.operation === "join" ? "#168b5b" : "#dc5429"} />}
+    {view === "Changes" && (both ? [1, -1] : [Math.sign(signed)]).map(sign => <arrowHelper key={sign}
       onUpdate={arrow => {
         for (const child of [arrow.line, arrow.cone]) {
           child.renderOrder = 10;
@@ -82,13 +92,22 @@ function Model({ solid, recipe }: { solid: Solid; recipe: Prism }) {
   </>;
 }
 
-export function Preview({ solid, recipe }: { solid?: Solid; recipe?: Prism }) {
+export function Preview({ solid, recipe }: { solid?: Solid; recipe?: Program }) {
+  const [view, setView] = useState<View>("Changes");
+  const operation = recipe?.kind === "Chain" && recipe.steps.at(-1)?.operation;
   return <div className="prism-preview" aria-label="Solid preview">
     <GraphicsBoundary>
       <Canvas frameloop="demand" camera={{ fov: 35, up: [0, 0, 1] }} dpr={[1, 2]}>
-        {solid && recipe && <Model solid={solid} recipe={recipe} />}
+        {solid && recipe && <Model solid={solid} recipe={recipe}
+          view={operation ? view : "Changes"} />}
       </Canvas>
     </GraphicsBoundary>
-    <span className="preview-caption">{solid ? "Preview only · Drag to orbit" : "No accepted preview"}</span>
+    {operation && <div className="comparison" role="group" aria-label="Preview display">
+      {(["Original", "Changes", "Result"] as const).map(v => <button key={v} aria-pressed={v === view}
+        onClick={() => setView(v)}>{v}</button>)}
+    </div>}
+    <span className="preview-caption">{!solid ? "No accepted preview" : operation && view === "Changes"
+      ? operation === "join" ? "Added material · Drag to orbit" : "Removed material · Drag to orbit"
+      : "Preview only · Drag to orbit"}</span>
   </div>;
 }

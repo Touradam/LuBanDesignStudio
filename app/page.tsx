@@ -12,7 +12,7 @@ import { Button } from "../components/ui/button";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
-import type { ExtrudeFeature } from "../lib/features";
+import type { Sweep } from "../lib/features";
 import { resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
 
@@ -84,10 +84,10 @@ export default function Studio() {
       e.setError(error instanceof Error ? error.message : unsupported);
     }
   }
-  const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: ExtrudeFeature }>();
+  const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: Sweep }>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview;
-  function start(initial = e.project.sketches.findLast(s => !s.archived), existing?: ExtrudeFeature) {
+  function start(initial = e.project.sketches.findLast(s => !s.archived), existing?: Sweep) {
     if (locked) return;
     if (!initial) { e.setError("Create or restore a sketch with a closed boundary before extruding."); return; }
     e.setError(""); setMenu(false);

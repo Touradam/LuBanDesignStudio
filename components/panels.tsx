@@ -2,13 +2,13 @@ import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
   Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
-  ArchiveRestore, PenLine, Scan, Settings2, X, type LucideIcon,
+  ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
-import { featureId, orderFeatures, ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
+import { featureId, modifications, orderFeatures, ownerOf, sourceId, type Sweep } from "../lib/features";
 import { extents } from "../lib/placement";
 import { Inspection } from "./inspection";
 
@@ -62,7 +62,7 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
   </>;
 }
 
-type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: ExtrudeFeature) => void };
+type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void };
 export function Explorer({ editor: e, close, editSketch, start }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
@@ -90,18 +90,31 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
         <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
       </div>)}
-      {e.project.features.some(f => f.kind === "extrude") && <div className="extrusion-tree">
+      {e.project.features.some(f => f.kind === "extrude" || f.kind === "modify") && <div className="extrusion-tree">
         <div className="sketch-heading">Extrusions</div>
-        {e.project.features.map(f => {
-          if (f.kind !== "extrude") return null;
-          const body = e.project.parts.find(p => p.id === f.output)!;
-          const source = e.project.sketches.find(s => s.id === sourceId(f))!;
-          return <div key={f.target} className="sketch-row">
-            <button aria-label={`Edit extrusion ${body.name}`} onClick={() => start(source, f)}>
-              <Layers3 size={15} /><span>{body.name}<small>{source.name} → {body.name}</small></span>
-            </button>
-            <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)}
-              active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
+        {e.project.parts.map(body => {
+          const owner = ownerOf(e.project.features, body.id);
+          const steps = modifications(e.project.features, body.id);
+          if (!steps.length && !owner) return null;
+          return <div key={body.id}>
+            <div className="sketch-row">
+              {owner ? <button aria-label={`Edit extrusion ${body.name}`} onClick={() =>
+                start(e.project.sketches.find(s => s.id === sourceId(owner)), owner)}>
+                <Layers3 size={15} /><span>{body.name}<small>{e.project.sketches.find(s => s.id === sourceId(owner))?.name} → {body.name}</small></span>
+              </button> : <button onClick={() => e.select(body.id)}><Box size={15} />{body.name}</button>}
+              <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)}
+                active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
+            </div>
+            {steps.map(f => {
+              const source = e.project.sketches.find(s => s.id === sourceId(f))!;
+              const Icon = f.operation === "join" ? SquarePlus : SquareMinus;
+              return <div className="sketch-row ml-4" key={f.target}>
+                <button aria-label={`Edit feature ${f.name}`} onClick={() => start(source, f)}>
+                  <Icon size={15} /><span>{f.name}<small>{source.name} · {f.operation}</small></span>
+                </button>
+                <IconButton title={`Edit source of ${f.name}`} icon={PenLine} click={() => editSketch(source)} />
+              </div>;
+            })}
           </div>;
         })}
       </div>}
@@ -110,6 +123,7 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
+              : f.kind === "modify" ? `${f.operation} · ${f.name}`
               : f.kind === "extrude" ? `Extrude · ${e.project.parts.find(p => p.id === f.output)?.name}`
               : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
               : e.project.sketches.find(s => s.id === f.target)?.name;
@@ -166,6 +180,7 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
   const feature = ownerOf(e.project.features, p.id);
+  const steps = modifications(e.project.features, p.id);
   const source = feature && e.project.sketches.find(s => s.id === sourceId(feature));
   const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -184,7 +199,7 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
           if (group) void e.update({ ...p, group }, "New group");
         }} />
         <IconButton icon={Focus} title="Isolate body" active={e.isolated} disabled={!p.visible} click={() => e.isolate(!e.isolated)} />
-        <IconButton icon={Copy} title="Duplicate (Ctrl+D)" click={() => void e.add(p.shape.kind, p)} />
+        <IconButton icon={Copy} title="Duplicate (Ctrl+D)" disabled={!!steps.length} click={() => void e.add(p.shape.kind, p)} />
         <IconButton icon={Archive} title="Archive body" disabled={p.group === "Archive"} click={() => void e.archive(p)} />
       </div>
     </div>
@@ -200,6 +215,23 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
         <Button variant="outline" size="sm" onClick={() => editSketch(source)}>Edit source sketch</Button>
       </div>
     </div>}
+    {steps.map((f, index) => {
+      const sketch = e.project.sketches.find(s => s.id === sourceId(f))!;
+      const change = solid?.changes?.[index];
+      const format = (v: number) => `${+(v / e.factor ** 3).toPrecision(9)} ${e.units}³`;
+      const next = e.project.features.filter(node => node.inputs.includes(featureId(f))).map(node =>
+        node.kind === "modify" ? node.name : e.project.sketches.find(s => s.id === node.target)?.name);
+      return <div key={f.target} className="section feature-properties">
+        <h3>{f.operation === "join" ? <SquarePlus /> : <SquareMinus />}{f.name}<small>{f.operation}</small></h3>
+        <p>{sketch.name} → {p.name}</p>
+        <p>{f.parameters.mode === "through" ? "Through All" : `${+(f.parameters.depth / e.factor).toPrecision(9)} ${e.units}`}
+          {" · "}{f.parameters.mode === "symmetric" ? "Symmetric" : f.parameters.direction}</p>
+        {change && <><p>{format(change.before)} → {format(change.after)}</p>
+          <p>{f.operation === "join" ? "Added" : "Removed"}: {format(Math.abs(change.after - change.before))}</p></>}
+        {!!next.length && <p>Used by: {next.join(", ")}</p>}
+        <Button variant="outline" size="sm" onClick={() => start(sketch, f)}>Edit {f.name}</Button>
+      </div>;
+    })}
     <div className="section">
       <h3><Ruler />Dimensions</h3>
       {p.shape.kind === "Extrusion" && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}

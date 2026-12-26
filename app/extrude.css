@@ -12,7 +12,14 @@
 .extrusion-options p { font-variant-numeric: tabular-nums; line-height: 1.7; overflow-wrap: anywhere; }
 .extrusion-options input[type=range] { width: 100%; accent-color: #df5b1d; margin: 0 0 16px; cursor: ew-resize; }
 .extent-mode { display: flex; gap: 6px; margin-bottom: 16px; }
-.extent-mode button { flex: 1; }
+.extent-mode button { flex: 1 1 auto; padding-inline: 5px; font-size: 12px; }
+.extent-mode.operation button { flex-direction: column; gap: 4px; height: 55px; }
+.extrusion-mode .plane-tag { max-width: 34vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comparison { display: flex; position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  background: #fffffff5; color: #35485a; border: 1px solid var(--color-line); padding: 3px; border-radius: 8px; }
+.comparison button { font-weight: 550; font-size: 12px; padding: 7px 10px; border-radius: 5px; cursor: pointer; }
+.comparison button:hover { background: #edf0f3; }
+.comparison button[aria-pressed=true] { background: #2d4357; color: white; }
 .profile-map, .prism-preview { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .prism-preview { background: radial-gradient(ellipse at 50% 35%, #fcfdfe, #edf0f3); }
 .profile-map { background: radial-gradient(#d4dce5 0.8px, transparent 1px) 0 0 / 16px 16px #f9fbfd; }

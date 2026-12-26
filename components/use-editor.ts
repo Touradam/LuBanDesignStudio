@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
-import { ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
+import { featureId, modifications, ownerOf, sourceId, type ExtrudeFeature, type Modification } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import { EvaluatedScene } from "../lib/support";
 import { captureReference, resolveReference, type Reference } from "../lib/references";
@@ -10,7 +10,7 @@ import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  addBody, putExtrusion, putSketch, replace, zero, type Document, type Part, type Project,
+  addBody, putExtrusion, putModification, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
@@ -167,6 +167,8 @@ export function useEditor() {
   function add(kind: Part["shape"]["kind"], source?: Part) {
     const id = crypto.randomUUID();
     if (source) return transact(() => {
+      if (modifications(project.features, source.id).length)
+        throw Error("Duplicating a body with Join or Cut features is not supported. Create a New Body from its sketch.");
       const box = placedBounds(source, state.scene.get(source.id)!);
       const copy: Part = { ...source, id, visible: true, name: `${source.name.slice(0, 59)} copy`,
         position: [source.position[0] + box.max.x - box.min.x + 5, source.position[1], source.position[2]] };
@@ -227,13 +229,16 @@ export function useEditor() {
     saveSketch: (sketch: Sketch, label: string, fit = false, replacements?: Map<string, string>) =>
       transact(() => {
         const features = replacements ? project.features.map(f =>
-          f.kind === "extrude" && sourceId(f) === sketch.id && replacements.has(f.target)
-            ? { ...f, profile: replacements.get(f.target)! } : f) : project.features;
+          (f.kind === "extrude" || f.kind === "modify") && sourceId(f) === sketch.id && replacements.has(featureId(f))
+            ? { ...f, profile: replacements.get(featureId(f))! } : f) : project.features;
         return commit(state.doc, label, putSketch({ ...project, features }, sketch));
       }, { fit }),
     extrude: (feature: ExtrudeFeature, body: Part) =>
       transact(() => commit(state.doc, ownerOf(project.features, body.id) ? "Edit extrusion" : "Create extrusion",
         putExtrusion(project, feature, body)), { id: body.id, fit: true }),
+    modify: (feature: Modification) =>
+      transact(() => commit(state.doc, `${feature.operation === "join" ? "Join" : "Cut"}: ${feature.name}`.slice(0, 64),
+        putModification(project, feature)), { id: feature.body, fit: true }),
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),

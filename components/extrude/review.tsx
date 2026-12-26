@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { ExtrudeFeature } from "../../lib/features";
+import { featureId, type Sweep } from "../../lib/features";
 import type { Sketch } from "../../lib/sketch";
 import { Button } from "../ui/button";
 import type { Editor } from "../use-editor";
 import { format, holeCount, useRegions } from "./picker";
 
 export function Review({ editor: e, draft, features, close }: {
-  editor: Editor; draft: Sketch; features: ExtrudeFeature[]; close: (finished: boolean) => void;
+  editor: Editor; draft: Sketch; features: Sweep[]; close: (finished: boolean) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const result = useRegions(draft);
@@ -24,10 +24,10 @@ export function Review({ editor: e, draft, features, close }: {
       {!result ? "Checking profiles…" : result.error ? <p className="issue">{result.error}</p>
         : !missing.length ? "All selected profiles still match. Check the extrusion dimensions or repair the sketch."
         : <p>Topology changed. Confirm each replacement and its hole count. This will finish the sketch and rebuild the bodies together.</p>}
-      {result?.items && missing.map(f => <label key={f.target} className="block my-3">
-        {e.project.parts.find(p => p.id === f.output)?.name} · Previously {holeCount(f.profile.split("|").length - 1)}
-        <select className="control w-full" aria-label={`Replacement for ${f.target}`} value={choices.get(f.target) ?? ""}
-          onChange={ev => { choose(new Map(choices).set(f.target, ev.target.value)); e.setError(""); }}>
+      {result?.items && missing.map(f => <label key={featureId(f)} className="block my-3">
+        {f.kind === "modify" ? f.name : e.project.parts.find(p => p.id === f.output)?.name} · Previously {holeCount(f.profile.split("|").length - 1)}
+        <select className="control w-full" aria-label={`Replacement for ${f.target}`} value={choices.get(featureId(f)) ?? ""}
+          onChange={ev => { choose(new Map(choices).set(featureId(f), ev.target.value)); e.setError(""); }}>
           <option value="" disabled>Choose replacement</option>
           {result.items!.map((r, i) => <option key={r.ref} value={r.ref}>Region {i + 1} · {holeCount(r.holes.length)} · {format(r.area / e.factor ** 2)} {e.units}² · {r.outer.edges[0].id.slice(0, 6)}</option>)}
         </select>

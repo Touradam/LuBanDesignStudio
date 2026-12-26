@@ -12,7 +12,7 @@ import { Board } from "./board";
 import { SketchInspector } from "./inspector";
 import { shortcuts, useSketch } from "./use-sketch";
 import { DimensionEditor } from "./constraints";
-import { sourceId, type ExtrudeFeature } from "../../lib/features";
+import { sourceId, type Sweep } from "../../lib/features";
 import { Review } from "../extrude/review";
 import { resolveSupport, supportLabel } from "../../lib/support";
 
@@ -38,8 +38,8 @@ export default function SketchStudio({ editor: e, initial, close }: {
     ? e.scene.attachments.get(initial.id) ?? resolveSupport(e.project, e.scene, initial.support.reference,
       e.scene.attachments, initial.support) : undefined);
   const [review, openReview] = useState(false);
-  const dependent = e.project.features.filter((f): f is ExtrudeFeature =>
-    f.kind === "extrude" && sourceId(f) === initial.id);
+  const dependent = e.project.features.filter((f): f is Sweep =>
+    (f.kind === "extrude" || f.kind === "modify") && sourceId(f) === initial.id);
   const [inspect, show] = useState(true);
   const existing = e.project.sketches.some(sketch => sketch.id === initial.id);
   async function finish() {
