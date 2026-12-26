@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import {
-  Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
+  Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2, LayoutGrid,
   FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2, Variable,
   Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X,
 } from "lucide-react";
@@ -19,11 +19,13 @@ import { edgeLimit, type EdgeRef } from "../lib/reference-schema";
 import { finishModes } from "../components/finish/details";
 import { canSketch, resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
+import type { Pattern } from "../lib/features";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
 const ExtrudeStudio = dynamic(() => import("../components/extrude/studio"), { ssr: false });
 const RevolveStudio = dynamic(() => import("../components/revolve"), { ssr: false });
+const PatternStudio = dynamic(() => import("../components/patterns"), { ssr: false });
 const CombineStudio = dynamic(() => import("../components/combine/studio"), { ssr: false });
 const FinishStudio = dynamic(() => import("../components/finish/studio"), { ssr: false });
 const tools = [
@@ -95,6 +97,13 @@ export default function Studio() {
   const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: Sweep }>();
   const [revolution, setRevolution] = useState<{ initial: Sketch; existing?: RevolveFeature | Turn }>();
   const [combining, setCombining] = useState<{ existing?: Combine }>();
+  const [patterning, setPatterning] = useState<{ existing?: Pattern }>();
+  function pattern(existing?: Pattern) {
+    if (locked) return;
+    if (!e.project.parts.some(p => p.group !== "Archive" && p.shape.kind !== "Instance"))
+      return e.setError("Create a solid before using Mirror or Pattern.");
+    e.setError(""); setMenu(false); setPatterning({ existing });
+  }
   const [finishing, setFinishing] = useState<{ operation: Finish["operation"]; existing?: Finish; initial: EdgeRef[] }>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview || parameters;
@@ -157,7 +166,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (parameters || sketch || extrusion || revolution || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (parameters || sketch || extrusion || revolution || combining || finishing || patterning || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -188,6 +197,13 @@ export default function Studio() {
     return () => window.removeEventListener("keydown", shortcut);
   });
 
+  if (patterning) return <PatternStudio editor={e} {...patterning} close={applied => {
+    setPatterning(undefined);
+    if (applied) {
+      e.changeMode("body"); setView("Perspective");
+      setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
+    } else e.setError("");
+  }} />;
   if (finishing) return <FinishStudio editor={e} {...finishing} close={applied => {
     setFinishing(undefined);
     if (applied) {
@@ -272,7 +288,7 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} pattern={pattern} /></aside>}
       <section className="viewport" aria-label="Model viewport">
         <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} memory={camera} />
         <div className="rail">
@@ -297,6 +313,7 @@ export default function Studio() {
           <div className="divider" />
           <button title="Extrude (E)" onClick={() => start()}><Layers3 />Extrude</button>
           <button title="Revolve a sketch" onClick={() => start(undefined, "revolve")}><RotateCw />Revolve</button>
+          <button title="Mirror, Linear Pattern or Circular Pattern" onClick={() => pattern()}><LayoutGrid />Patterns</button>
           <button title="Combine bodies" onClick={() => combine()}><Blend />Combine</button>
           {(["fillet", "chamfer"] as const).map(op => {
             const { title, Icon } = finishModes[op];
@@ -321,7 +338,7 @@ export default function Studio() {
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
-      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} /></aside>}
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} pattern={pattern} /></aside>}
     </div>
     <Timeline editor={e} />
     {parameters && <Parameters editor={e} close={() => setParameters(false)} />}
