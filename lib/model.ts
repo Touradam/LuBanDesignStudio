@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, stepLimit, validateFeatures,
+import { canRetarget, featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, stepLimit, validateFeatures,
   type ExtrudeFeature, type Modification } from "./features";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
@@ -178,8 +178,9 @@ export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Pa
 }
 export function putModification(project: Project, feature: Modification): Project {
   const old = project.features.find(f => f.kind === "modify" && f.target === feature.target);
-  if (old?.kind === "modify" && (old.body !== feature.body || old.inputs[1] !== feature.inputs[1]))
-    throw Error("Cannot move an existing operation to another body state.");
+  if (old?.kind === "modify" && (old.body === feature.body ? old.inputs[1] !== feature.inputs[1]
+    : !canRetarget(project.features, old, feature.body)))
+    throw Error("Cannot move an operation with dependents or reorder body states.");
   return projectSchema.parse({
     ...project,
     features: old ? project.features.map(f => f === old ? feature : f) : [...project.features, feature],

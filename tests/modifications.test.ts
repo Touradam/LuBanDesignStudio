@@ -153,6 +153,25 @@ test("failed downstream Cut keeps previous geometry and exact autosave; correcte
   assert.notEqual(slots.get(storageKey), previous.text);
 });
 
+test("retargeting a terminal boss transforms its tool only once and undo restores both bodies", async () => {
+  const two = addBody(stock, { ...part, id: "other", name: "Second", position: [10, 0, 0], rotation: [0, 0, 90] });
+  const p = apply(await attach(two, "Z+", "pin", disk(10)), "pad", 15, true);
+  const f = modifications(p.features, "plate")[0];
+  const moved: Modification = { ...f, body: "other", inputs: ["sketch:pin", "body:other"] };
+  const doc = commit(commit(blank(), "Join", p), "Retarget", putModification(p, moved));
+  for (const i of [2, 1, 2]) {
+    const scene = await engine.build(current(jump(doc, i)));
+    near(scene.get(i === 2 ? "plate" : "other")!.volume, 120000);
+    const solid = scene.get(i === 2 ? "other" : "plate")!;
+    near(solid.volume, 120000 + 1500 * Math.PI);
+    const cap = solid.topology.face.find(face => face.role === "op:pad:end")!;
+    near(cap.centroid[1], i === 2 ? 10 : 0);
+    near(cap.centroid[2], 25);
+  }
+  const dependent = await attach(p, "op:pad:end", "drill", disk(3));
+  assert.throws(() => putModification(dependent, moved), /dependents/);
+});
+
 test("100 uncached parent edits preserve lineage, exact volumes and bounded cache; stale previews cannot publish", async () => {
   const p = await chain(stock);
   const refs = JSON.stringify(p.sketches);

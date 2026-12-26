@@ -38,6 +38,15 @@ export function latestState(features: Feature[], body: string) {
   const last = modifications(features, body).at(-1) ?? ownerOf(features, body);
   return last ? featureId(last) : `body:${body}`;
 }
+// A move may not orphan a sketch/operation, insert before another step
+// or change traversal order. The original support remains a separate input.
+export function canRetarget(features: Feature[], step: Modification, body: string) {
+  const id = featureId(step);
+  const tip = latestState(features, body);
+  const index = features.findIndex(f => featureId(f) === id);
+  return !features.some(f => f.inputs.includes(id)) &&
+    features.some((f, i) => i < index && featureId(f) === tip);
+}
 export const stepLimit = 32;
 
 export function orderFeatures(features: Feature[]): Feature[] {
