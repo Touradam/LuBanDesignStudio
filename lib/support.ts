@@ -72,6 +72,7 @@ export function supportLabel(project: Project, sketch: Sketch) {
   const ref = sketch.support.reference;
   const name = project.parts.find(p => p.id === ref.body)?.name;
   const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
+  if (role.startsWith("bevel:")) return `${name} · chamfer plane`;
   if (ref.tools) return `${name} · ${ref.tools[0].operation} ${role.split(":")[0]}`;
   const generator = ref.generators?.[0];
   if (generator) return `${name} · ${generator.operation} ${role.split(":")[0]}`;
@@ -98,6 +99,7 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   const face = match.element;
   if (face.kind !== "face" || face.type !== "plane" || !face.normal || !(face.area > 0)) throw Error(unsupported);
   const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
+  const bevel = role.startsWith("bevel:") ? role.split(":").slice(2) : undefined;
   const n = new Vector3(...face.normal);
   let datum = frames.XY, u = new Vector3(1, 0, 0);
   let axis: Vector3;
@@ -118,17 +120,28 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
     axis = new Vector3(...datum.normal);
     if (role === "start" || role === "end") u = new Vector3(...datum.u);
     else {
-      const line = sketch.entities.find(e => e.id === role.split(":")[2]);
+      const line = sketch.entities.find(e => e.id === (bevel ? bevel[3] : role.split(":")[2]));
       if (!line || line.kind !== "line" || line.construction) throw Error("Missing generating line.");
       u = new Vector3(...vectorIn(datum, [line.b[0] - line.a[0], line.b[1] - line.a[1], 0])).normalize();
-      axis = u.clone().cross(axis);
+      if (bevel) {
+        // Equal setbacks between a cap and a straight extrusion wall.
+        const dot = axis.dot(n);
+        if (Math.abs(Math.abs(dot) - Math.SQRT1_2) > 1e-10) throw Error("Inconsistent chamfer plane.");
+        axis = n.clone().multiplyScalar(Math.sign(dot));
+      } else axis = u.clone().cross(axis);
     }
   } else {
     if (origin.shape.kind !== "Box" || origin.shape.rim || origin.shape.slots || origin.shape.fillet) throw Error(unsupported);
     datum = intoTarget(frames.XY);
-    const i = "XYZ".indexOf(role[0]);
-    axis = new Vector3(...[datum.u, datum.v, datum.normal][i]).multiplyScalar(role[1] === "+" ? 1 : -1);
-    u = new Vector3(...(i === 0 ? datum.v : datum.u));
+    const axes = [datum.u, datum.v, datum.normal];
+    const direction = (r: string) => new Vector3(...axes["XYZ".indexOf(r[0])]).multiplyScalar(r[1] === "+" ? 1 : -1);
+    if (bevel) {
+      axis = direction(bevel[0]).add(direction(bevel[1])).normalize();
+      u = direction(bevel[0]).cross(direction(bevel[1]));
+    } else {
+      axis = direction(role);
+      u = new Vector3(...(role[0] === "X" ? datum.v : datum.u));
+    }
     if (axis.dot(n) * (tool?.operation === "subtract" ? -1 : 1) < 0) throw Error("Inconsistent box orientation.");
   }
   if (axis.clone().cross(n).length() > 1e-10) throw Error("Invalid supporting face orientation.");

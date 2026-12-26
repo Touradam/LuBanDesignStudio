@@ -6,6 +6,7 @@ import type { Face } from "./topology";
 import { checkRigid } from "./placement";
 import { checkMeasure } from "./face";
 import { volume } from "./boolean";
+import type { finishSolid, FinishStep } from "./finish-kernel";
 
 const near = (p: Vec3, q: Vector) => Math.hypot(p.x - q[0], p.y - q[1], p.z - q[2]) <= 1e-7;
 
@@ -90,7 +91,29 @@ export function transformTool(k: OcctKernel, tool: ShapeHandle, matrix: number[]
   return { handle: history.result, roles: remap(k, history, [tool], [roles], "") };
 }
 
-export function remap(k: OcctKernel, history: EvolutionData, handles: ShapeHandle[], sources: Map<number, string>[], prefix: string) {
+export function finishRoles(k: OcctKernel, step: FinishStep, result: ReturnType<typeof finishSolid>) {
+  const { source, history, generated, indices, change } = result;
+  const next = remap(k, history, [source.solid], [source.faces], "");
+  if (step.operation !== "chamfer") return next;
+  const claims = new Map<number, number>();
+  for (const faces of generated.values()) for (const face of faces) claims.set(face, (claims.get(face) ?? 0) + 1);
+  // Generated planes are addressed by the original pair, never by selection
+  // order. A propagated edge, shared patch or split has no such guarantee.
+  for (const { ref, index } of source.selected) {
+    const faces = generated.get(index);
+    if (ref.type !== "line" || faces?.length !== 1) continue;
+    const face = faces[0];
+    if (claims.get(face) !== 1 || next.has(face) || change.surfaces[indices.indexOf(face)] !== "plane") continue;
+    const cap = ref.roles.find(r => r === "start" || r === "end");
+    const wall = ref.roles.find(r => /^(outer|inner):line:/.test(r));
+    const key = ref.roles.every(r => /^[XYZ][+-]$/.test(r)) ? ref.roles.join(":")
+      : cap && wall ? `${cap}:${wall}` : undefined;
+    if (key) next.set(face, `bevel:${step.target}:${key}`);
+  }
+  return next;
+}
+
+function remap(k: OcctKernel, history: EvolutionData, handles: ShapeHandle[], sources: Map<number, string>[], prefix: string) {
   const next = new Map<number, string>(), claimed = new Set<number>();
   const maps = handles.map(h => k.subShapesIndexed(history.result, h, "face")
     .map(id => new Set(id < 0 ? [] : [id])));

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { box, cylinder, projectSchema, putFinish, replace, type Part } from "../lib/model";
-import { assembly, combine, part, plate } from "./combine.fixture";
+import { assembly, combine, featured, modify, part, plate, sketchOn } from "./combine.fixture";
 import { apply, byRoles, evaluator, finish } from "./finish.fixture";
 
 let k: OcctKernel;
@@ -61,4 +61,59 @@ test("a combined circular through rim gets the correct cone and follows tool dia
     assert.ok(a.topology.edge.some(e => e.closed && e.radius === radius + 1));
   }
   await assert.rejects(engine.build(replace(p, { ...drill, position: [0, 0, -15] })), /Missing edge/);
+});
+
+test("chamfer sketches follow a specific edge through a distance edit and reject reassignment", async () => {
+  const engine = evaluator(k), base = assembly(plate);
+  const p = await apply(engine, base, "chamfer", 2, long);
+  const attached = await sketchOn(engine, p, "A", "bevel:chamfer:Y-:Z+", "bevelSketch");
+  const f = finish(p, "chamfer");
+  for (const size of [2, 4]) {
+    const scene = await engine.build(putFinish(attached, { ...f, size }));
+    const { normal, origin } = scene.attachments.get("bevelSketch")!.body;
+    near(normal[1], -Math.SQRT1_2); near(normal[2], Math.SQRT1_2);
+    near(origin[2] - origin[1], 40 - size);
+  }
+  const changed = await apply(engine, base, "chamfer", 2, byRoles("Y+", "Z-"));
+  await assert.rejects(engine.build(putFinish(attached, finish(changed, "chamfer"))), /bevelSketch.*disappeared/);
+  const { pad } = await featured(engine);
+  const extruded = await apply(engine, pad, "chamfer", 2, t => [t.edge.find(e =>
+    e.faces.some(i => t.face[i].role === "end") && e.length === 100)!]);
+  const role = (await engine.build(extruded)).get("A")!.topology.face.find(f => f.role?.startsWith("bevel:"))!.role!;
+  const supported = await sketchOn(engine, extruded, "A", role, "side");
+  assert.ok((await engine.build(supported)).attachments.get("side"));
+});
+
+test("concave pocket and mounting boss add stock, including a toroidal root", async () => {
+  const engine = evaluator(k);
+  const pocket = combine(assembly(plate, part("B", box(40, 20, 16), [0, 0, 10])), "subtract");
+  const edge = byRoles("tool:pair:B:Z-", "tool:pair:B:Y-");
+  for (const op of ["fillet", "chamfer"] as const) {
+    const p = await apply(engine, pocket, op, 2, edge);
+    const s = (await engine.build(p)).get("A")!;
+    near(s.volume, 113600 + 40 * 4 * (op === "fillet" ? 1 - Math.PI / 4 : 0.5));
+    if (op === "fillet") near(s.topology.face.find(f => f.type === "cylinder")!.radius!, 2);
+    near(s.bounds.zmin, -10);
+  }
+  const { boss } = await featured(engine);
+  const p = await apply(engine, boss, "fillet", 2, byRoles("end", "op:boss:outer:circle:disk"));
+  const s = (await engine.build(p)).get("A")!;
+  assert.ok(s.volume > 120000 + 1000 * Math.PI);
+  assert.ok(s.topology.face.some(f => f.type === "torus"));
+  near(s.bounds.zmax, 30);
+  const drilled = modify(await sketchOn(engine, p, "A", "op:boss:end", "bore"), "A", "drill", 40);
+  near((await engine.build(drilled)).get("A")!.volume, s.volume - 120 * Math.PI);
+});
+
+test("one rim selection reports the full OCCT tangent contour and surviving planar roles", async () => {
+  const engine = evaluator(k);
+  const rounded = await apply(engine, assembly(plate), "fillet", 5, t => t.edge.filter(e => e.length === 20));
+  for (const op of ["fillet", "chamfer"] as const) {
+    const p = await apply(engine, rounded, op, 2, long, "rim");
+    const s = (await engine.build(p)).get("A")!;
+    assert.equal(s.finishes!.at(-1)!.affected, 8);
+    assert.equal(s.finishFaces!.length, 8);
+    assert.ok(s.topology.face.some(f => f.role === "Z+"));
+    assert.ok(s.finishes!.at(-1)!.surfaces.includes(op === "fillet" ? "torus" : "cone"));
+  }
 });

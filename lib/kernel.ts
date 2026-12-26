@@ -1,6 +1,6 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
-import { evolveFaces, primitiveRole, primitiveRoles, remap, sweepRoles, transformTool } from "./provenance";
+import { evolveFaces, finishRoles, primitiveRole, primitiveRoles, sweepRoles, transformTool } from "./provenance";
 import { finishSolid, type FinishChange, type FinishTiming } from "./finish-kernel";
 import { message, shapeSchema, type Shape } from "./model";
 import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
@@ -159,8 +159,9 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
     }
     try {
       if ("edges" in step) {
-        const { source, history, change, indices } = finishSolid(k, stock, roles, step, before, timing);
-        const next = remap(k, history, [source.solid], [source.faces], "");
+        const output = finishSolid(k, stock, roles, step, before, timing);
+        const { history, change, indices } = output;
+        const next = finishRoles(k, step, output);
         const solid = finish({ ...upstream, handle: history.result, value: change.after, roles: next,
           finishes: [...upstream.finishes ?? [], change] });
         if (last) solid.finishFaces = indices;

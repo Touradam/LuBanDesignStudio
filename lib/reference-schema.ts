@@ -7,6 +7,7 @@ const producer = z.discriminatedUnion("kind", [
     profile: z.string().min(1).max(36000) }),
 ]);
 export const originalRole = (name: string) => name.replace(/^tool:[^:]+:[^:]+:/, "");
+const bevel = /^bevel:[a-zA-Z0-9_-]{1,64}:([XYZ][+-]:[XYZ][+-]|(start|end):(outer|inner):line:[a-zA-Z0-9_-]{1,64})$/;
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
   version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
@@ -17,7 +18,9 @@ export const referenceSchema = z.strictObject({
     operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000) })).min(1).max(16).optional(),
   producer,
   kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
-  roles: z.array(z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)).min(1).max(16),
+  roles: z.array(z.union([z.string().regex(bevel),
+    z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)
+  ])).min(1).max(16),
 });
 export type Reference = z.infer<typeof referenceSchema>;
 
@@ -56,6 +59,8 @@ export const supportSchema = z.strictObject({
   if (role !== name ? !state || tools?.length !== 1 || !name.startsWith(`tool:${tools[0].feature}:${tools[0].body}:`) : !!tools)
     return false;
   const from = tools?.[0].producer ?? producer;
+  if (bevel.test(role)) return !!state && !generators &&
+    (role.includes(":line:") ? from.kind === "Extrusion" : from.kind === "Box");
   return role.startsWith("op:") ? !!state && generators?.length === 1 && generators[0].feature === role.split(":")[1]
     && /^op:[^:]+:(start$|end$|(inner|outer):line:)/.test(role)
     : generators ? false : from.kind === "Box" ? /^[XYZ][+-]$/.test(role)
