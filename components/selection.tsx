@@ -23,10 +23,13 @@ export function Picking({ editor, hover }: { editor: SelectionContext; hover: (i
       editor.pick(hit, event.shiftKey || event.metaKey || event.ctrlKey);
     } else hover(hit);
   });
+  // Hover changes can rerender the tool between pointerdown and pointerup.
+  // Keep the active gesture alive while still calling the latest handler.
+  const resetHover = useEffectEvent(() => hover());
   useEffect(() => {
     const canvas = gl.domElement;
     let down: PointerEvent | undefined, frame = 0;
-    function clear() { cancelAnimationFrame(frame); hover(); }
+    function clear() { cancelAnimationFrame(frame); resetHover(); }
     function start(e: PointerEvent) {
       clear();
       down = e.isPrimary && e.button === 0 ? e : undefined;
@@ -58,7 +61,7 @@ export function Picking({ editor, hover }: { editor: SelectionContext; hover: (i
       canvas.removeEventListener("pointerleave", cancel);
       canvas.removeEventListener("wheel", clear);
     };
-  }, [gl, hover]);
+  }, [gl]);
   return null;
 }
 

@@ -44,7 +44,7 @@ export function FinishViews({ part, stock, result, selected, hover, highlight, t
       {hover && <Highlight solid={stock} element={hover} hover reveal />}
     </View>
     <View title="Preview" part={part} caption={caption}>
-      <Surface data={result ?? stock} />
+      <Surface key={result ? "finished" : "stock"} data={result ?? stock} />
       {result?.finishFaces?.map(i => <Highlight key={i} solid={result} element={result.topology.face[i]} />)}
     </View>
   </div>;
