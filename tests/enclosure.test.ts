@@ -10,6 +10,8 @@ before(async () => {
   kernel = await OcctKernel.init();
   model = new Enclosure(evaluator(kernel));
   await model.base();
+  await model.mounts();
+  await model.connector();
 });
 afterEach(() => assert.equal(kernel.shapeCount, 0));
 after(() => { model.engine.dispose(); kernel[Symbol.dispose](); });
@@ -49,4 +51,46 @@ test("enclosure: centered pad, wall offsets and blind floor", async () => {
     near(Math.abs(outer.centroid[axis] - inner.centroid[axis]), 3);
     near(inner.bounds.zmin, 3); near(inner.bounds.zmax, 32);
   }
+});
+
+function mounts(s: Solid, floor: number, boss = 4, bore = 1.5, beveled = true) {
+  for (const [i, [x, y]] of [[-46, -26], [46, -26], [46, 26], [-46, 26]].entries()) {
+    const outer = i ? 4 : boss, inner = i ? 1.5 : bore;
+    const cylinder = face(s, `op:boss${i + 1}:outer:circle:disk`);
+    near(cylinder.radius!, outer);
+    bounds(cylinder, x - outer, x + outer, y - outer, y + outer, floor, floor + 8);
+    const hole = face(s, `op:bore${i + 1}:outer:circle:disk`);
+    near(hole.radius!, inner);
+    bounds(hole, x - inner, x + inner, y - inner, y + inner, floor + 2, floor + (beveled ? 7.5 : 8));
+    const end = face(s, `op:bore${i + 1}:end`);
+    near(end.area, Math.PI * inner ** 2);
+    near(end.centroid[0], x); near(end.centroid[1], y); near(end.centroid[2], floor + 2);
+    if (beveled) {
+      const cone = s.topology.face.find(f => f.type === "cone" && Math.hypot(f.centroid[0] - x, f.centroid[1] - y) < 1e-6);
+      assert.ok(cone);
+      const r = inner + 0.5;
+      bounds(cone, x - r, x + r, y - r, y + r, floor + 7.5, floor + 8);
+      assert.ok(cone.edges.some(id => s.topology.edge[id].radius === r));
+    }
+  }
+}
+
+test("enclosure: four fused bosses and blind bores leave 2 mm over the floor", async () => {
+  const stock = await stage("PCB boss 4"), drilled = await stage("Blind hole 4");
+  near(stock.volume - 62556, 512 * Math.PI);
+  near(stock.volume - drilled.volume, 54 * Math.PI);
+  for (const change of drilled.changes!.slice(1))
+    near(change.after - change.before, (change.id.startsWith("boss") ? 128 : -13.5) * Math.PI);
+  mounts(drilled, 3, 4, 1.5, false);
+  near(face(drilled, "start").area, 9600);
+});
+
+test("enclosure: connector penetrates only the front wall at Z16", async () => {
+  const s = await stage("Connector clearance");
+  near((await stage("Blind hole 4")).volume - s.volume, 120);
+  near(face(s, "outer:line:p2").area, 120 * 32);
+  near(face(s, "outer:line:p0").area, 120 * 32 - 40);
+  near(face(s, "op:cavity:outer:line:p0").area, 114 * 29 - 40);
+  for (const [i, z] of [[0, 14], [2, 18]])
+    bounds(face(s, `op:port:outer:line:p${i}`), -5, 5, -40, -37, z, z);
 });

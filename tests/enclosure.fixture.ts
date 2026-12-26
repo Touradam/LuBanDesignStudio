@@ -10,14 +10,23 @@ import { blank } from "../lib/sample";
 import type { Entity, XY } from "../lib/sketch";
 import { solve } from "../lib/solver";
 import { resolveSupport } from "../lib/support";
-import { polygon } from "./profiles.fixture";
+import { circle, polygon } from "./profiles.fixture";
 
 export const product = "Lu Ban Electronic Enclosure V1";
+export const centers: XY[] = [[-46, -26], [46, -26], [46, 26], [-46, 26]];
 
 function constrained(entities: Entity[], constraints: Constraint[]) {
   const solved = solve(entities, constraints);
   assert.equal(solved.dof, 0);
   return { entities: solved.entities, constraints };
+}
+
+function disk(target: XY, diameter: number) {
+  return constrained([circle("disk", target, diameter / 2)], [
+    { version: 1, id: "center", type: "fixed", refs: [{ entity: "disk", anchor: "center" }], target },
+    { version: 1, id: "diameter", type: "diameter", refs: [{ entity: "disk" }], value: diameter,
+      label: [target[0] + 9, target[1] + 7] },
+  ]);
 }
 
 function rectangle(w: number, h: number, center: XY = [0, 0]) {
@@ -74,5 +83,17 @@ export class Enclosure {
   async base() {
     await this.plate("base", 32);
     await this.modify("cavity", "Electronics cavity", "end", rectangle(114, 74), 29);
+  }
+
+  async mounts() {
+    for (const [i, xy] of centers.entries())
+      await this.modify(`boss${i + 1}`, `PCB boss ${i + 1}`, "op:cavity:end", disk(xy, 8), { join: 8 });
+    for (const [i, xy] of centers.entries())
+      await this.modify(`bore${i + 1}`, `Blind hole ${i + 1}`, `op:boss${i + 1}:end`, disk(xy, 3), 6);
+  }
+
+  async connector() {
+    // The front generating line points along X, so U=X, V=Z, +N=-Y.
+    await this.modify("port", "Connector clearance", "outer:line:p0", rectangle(10, 4, [0, 16]), 4);
   }
 }
