@@ -63,6 +63,7 @@ export async function selection(browser: Browser, url: string, touch = false) {
   await page.getByLabel("Radius", { exact: true }).fill("10");
   await page.getByRole("button", { name: "Add circle" }).click();
   await page.locator(".ink.circle").waitFor();
+  if (touch && process.env.TABLET_FACE_SCREENSHOT) await page.screenshot({ path: process.env.TABLET_FACE_SCREENSHOT });
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".compass g:only-child")?.textContent === "TOP");
   assert.equal(await camera.inputValue(), "Top");
@@ -80,6 +81,17 @@ export async function selection(browser: Browser, url: string, touch = false) {
   if (!touch) await page.keyboard.up("Shift");
   await pick(0, 40); await wait("Pick a vertex");
   assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), text);
+  if (!touch) {
+    await mode.selectOption("face"); await pick(0, 0); await wait("1 selected");
+    const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    await click("Create Sketch on Face"); await click("Circle");
+    await page.getByLabel("Radius", { exact: true }).fill("10");
+    await click("Add circle"); await page.locator(".ink.circle").waitFor();
+    await click("Finish Sketch"); await click("Edit Sketch 1");
+    await click("Select"); await click("Show entity list"); await click("1. circle");
+    assert.equal(Number(await page.getByLabel("Radius", { exact: true }).inputValue()), 10);
+    await click("Cancel");
+  }
   assert.equal(await page.locator(".canvas-error").count(), 0);
   assert.deepEqual(errors, []);
   console.log(`${touch ? "Tablet" : "Desktop"}: face, edge, vertex, multi-toggle and history isolation passed`);
