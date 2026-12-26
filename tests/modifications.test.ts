@@ -4,7 +4,7 @@ import { OcctKernel } from "occt-wasm";
 import { latestState, modifications, type Modification } from "../lib/features";
 import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { addBody, box, commit, current, cylinder, decode, encode, jump, putModification, putSketch, replace, storageKey, zero,
+import { addBody, box, commit, current, cylinder, decode, encode, jump, modificationKey, putModification, putSketch, replace, storageKey, zero,
   type Part, type Project } from "../lib/model";
 import { ProjectSlot } from "../lib/persistence";
 import { captureReference } from "../lib/references";
@@ -107,7 +107,17 @@ test("native sequential history replays every individual step and branches safel
   doc = commit(doc, "Blind", recess);
   const raw = encode(doc);
   assert.doesNotMatch(raw, /"(positions|indices|topology|handle|faceIndex|triangle)"/);
-  assert.throws(() => decode(raw.replace("luban/6", "luban/5")), /require luban\/6/);
+  assert.throws(() => decode(raw.replace("luban/7", "luban/5")), /require luban\/6/);
+  const v6 = raw.replace("luban/7", "luban/6");
+  const slots = new Map([[modificationKey, v6]]);
+  const store = { getItem: (key: string) => slots.get(key) ?? null, setItem: (key: string, value: string) => slots.set(key, value) };
+  const slot = new ProjectSlot();
+  assert.deepEqual(slot.read(store), doc);
+  assert.ok(slot.legacy);
+  slot.accept();
+  slot.write(store, raw);
+  assert.equal(slots.get(modificationKey), v6);
+  assert.equal(slots.get(storageKey), raw);
   const loaded = decode(raw);
   assert.deepEqual(loaded, doc);
   await engine.verifyHistory(loaded);

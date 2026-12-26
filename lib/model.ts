@@ -87,11 +87,10 @@ const legacySchema = z.strictObject({
 });
 const revision = z.strictObject({ label: name, project: projectSchema });
 const documentSchema = z.strictObject({
-  format: z.literal("luban/6"), projectId: id,
+  format: z.literal("luban/7"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
-}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.")
-  .refine(doc => !doc.revisions.some(r => r.project.features.some(f => f.kind === "combine")), "Combine requires luban/7.");
+}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
 export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
@@ -99,7 +98,8 @@ export const phaseTwoKey = "luban:document:2";
 export const constrainedKey = "luban:document:3";
 export const extrusionKey = "luban:document:4";
 export const faceKey = "luban:document:5";
-export const storageKey = "luban:document:6";
+export const modificationKey = "luban:document:6";
+export const storageKey = "luban:document:7";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
@@ -113,19 +113,23 @@ const phaseThree = phaseTwo.extend({
   }) })).min(1).max(historyLimit),
 });
 export function migrate(input: unknown): Document {
-  if (input && typeof input === "object" && "format" in input && (input.format === "luban/4" || input.format === "luban/5")) {
-    const doc = documentSchema.parse({ ...input, format: "luban/6" });
-    if (doc.revisions.some(r => r.project.features.some(f => f.kind === "modify")))
+  if (input && typeof input === "object" && "format" in input &&
+    (input.format === "luban/4" || input.format === "luban/5" || input.format === "luban/6")) {
+    const doc = documentSchema.parse({ ...input, format: "luban/7" });
+    if (doc.revisions.some(({ project }) => project.features.some(f => f.kind === "combine") ||
+      project.sketches.some(s => s.plane === "UV" && s.support.reference.tools)))
+      throw Error("Combine requires luban/7.");
+    if (input.format !== "luban/6" && doc.revisions.some(r => r.project.features.some(f => f.kind === "modify")))
       throw Error("Join and Cut require luban/6.");
     if (input.format === "luban/4" && doc.revisions.some(r => r.project.sketches.some(s => s.plane === "UV")))
       throw Error("A luban/4 project cannot contain face attachments.");
     return doc;
   }
   if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
-    return documentSchema.parse({ ...phaseThree.parse(input), format: "luban/6" });
+    return documentSchema.parse({ ...phaseThree.parse(input), format: "luban/7" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return documentSchema.parse({ ...old, format: "luban/6",
+    return documentSchema.parse({ ...old, format: "luban/7",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -133,7 +137,7 @@ export function migrate(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return documentSchema.parse({
-    format: "luban/6", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/7", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -142,8 +146,8 @@ export function migrate(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (["luban/1", "luban/2", "luban/3", "luban/4", "luban/5"].includes(data?.format)) return migrate(data);
-  if (data?.format !== "luban/6") throw Error("Unsupported project version. Open a luban/1 through luban/6 document.");
+  if (["luban/1", "luban/2", "luban/3", "luban/4", "luban/5", "luban/6"].includes(data?.format)) return migrate(data);
+  if (data?.format !== "luban/7") throw Error("Unsupported project version. Open a luban/1 through luban/7 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { Vector3 } from "three";
-import { Geometry } from "../lib/geometry";
+import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { box, cylinder, putCombine, putExtrusion, putModification, putSketch, replace, zero,
+import { box, commit, current, cylinder, decode, encode, jump, putCombine, putExtrusion, putModification, putSketch, replace, zero,
   type Part, type Project, type Vector } from "../lib/model";
-import { latestState } from "../lib/features";
+import { displayed, latestState } from "../lib/features";
+import { blank } from "../lib/sample";
 import { captureReference, resolveReference } from "../lib/references";
 import { resolveSupport } from "../lib/support";
 import { circle, polygon } from "./profiles.fixture";
@@ -173,4 +174,40 @@ test("shared tool states appear once per worker program; later tool steps do not
   near(previous.volume, 90000 - scene.get("B")!.volume / 2);
   const later = combine(joined, "union", "B", "D", "later");
   assert.equal((await engine.build(later)).get("A"), previous);
+});
+
+test("v7 preserves input states, operation edits, retention and dimensions across undo, redo and failed import", async () => {
+  const { engine } = harness();
+  const base = assembly(plate, block);
+  const f = pair(base, "union");
+  const joined = putCombine(base, f);
+  const cut = putCombine(joined, { ...f, operation: "subtract", name: "Pocket" });
+  const common = putCombine(cut, { ...f, operation: "intersect" });
+  const kept = putCombine(common, { ...f, operation: "intersect", keepTool: true });
+  const wider = replace(kept, { ...block, shape: box(50, 40, 20) });
+  const projects = [base, joined, cut, common, kept, wider];
+  const history = projects.reduce((doc, p, i) => commit(doc, `Step ${i}`, p), blank());
+  const raw = encode(history);
+  assert.doesNotMatch(raw, /"(indices|positions|topology|handle|matrix|toolMesh)"/);
+  assert.throws(() => decode(raw.replace("luban/7", "luban/6")), /Combine requires/);
+  const loaded = decode(raw);
+  assert.deepEqual(loaded, history);
+  await engine.verifyHistory(loaded);
+  for (const i of [6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6]) {
+    const { scene, doc } = await regenerate(jump(loaded, i), engine);
+    near(scene.get("A")!.volume, [0, 120000, 136000, 104000, 16000, 16000, 20000][i]);
+    near(scene.get("B")!.volume, i === 6 ? 40000 : 32000);
+    assert.equal(displayed(current(doc).features, current(doc).parts[1]), i === 1 || i >= 5);
+  }
+  const broken = structuredClone(loaded);
+  broken.revisions[2].project.features.at(-1)!.inputs[1] = "body:missing";
+  assert.throws(() => decode(JSON.stringify(broken)), /Missing feature/);
+  const invalid = structuredClone(loaded);
+  invalid.revisions[3].project.parts[1].position = [300, 0, 0];
+  await assert.rejects(engine.verifyHistory(decode(JSON.stringify(invalid))), /Revision 4:.*No measurable/);
+  const accepted = await regenerate(loaded, engine);
+  const miss = replace(wider, { ...block, position: [200, 0, 0] });
+  await assert.rejects(regenerate(commit(loaded, "Miss", miss), engine), /No measurable|overlap/);
+  assert.equal(accepted.text, raw);
+  near(accepted.scene.get("A")!.volume, 20000);
 });
