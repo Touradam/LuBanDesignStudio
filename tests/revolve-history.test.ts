@@ -49,10 +49,19 @@ test("Revolve Join flange and Cut retaining groove: independent material budgets
   close(final.turns![1].before - final.turns![1].after, removed);
   assert.equal(final.topology.state, "turn:groove");
   assert.equal(final.topology.face.length, 11);
-  assert.deepEqual(final.topology.face.filter(f => f.type === "cylinder").map(f => f.radius).sort((a,b) => a! - b!),
+  assert.deepEqual(final.topology.face.filter(f => f.type === "cylinder").map(f => f.radius).sort((a, b) => a! - b!),
     [8, 10, 10, 10, 15]);
   close(final.bounds.ymax - final.bounds.ymin, 50);
   close(final.bounds.xmax - final.bounds.xmin, 30);
+  const linked = commitParameters(doc, "Drive tools", { create: [
+    { id: "sector", name: "Sector", dimension: "angle", definition: "180 deg" },
+    { id: "partial", name: "Notch", dimension: "angle", definition: "Sector / 2" },
+  ] }, [{ target: "turn:flange", parameter: "sector" }, { target: "turn:groove", parameter: "partial" }]);
+  const partial = (await regenerate(decode(encode(linked)), engine)).scene.get(output.id)!;
+  close(partial.volume, Math.PI * 5000 + added / 2 - removed / 4);
+  assert.throws(() => commitParameters(linked, "Wrong unit", { edit: [
+    { id: "partial", dimension: "length", definition: "1 mm" },
+  ] }), /expected angle/);
   engine.dispose();
 });
 
