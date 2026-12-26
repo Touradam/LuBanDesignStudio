@@ -190,6 +190,11 @@ async function lifecycle(page: Page, raw: Buffer) {
   await open(page, raw);
   assert.deepEqual(decode((await download()).toString()), doc);
   await click("Select output Enclosure lid"); await volume(lid);
+  const visible = page.locator(".left .panel-foot span");
+  await click("Isolate body");
+  assert.equal(await visible.innerText(), "1 visible");
+  await click("Exit isolation");
+  assert.equal(await visible.innerText(), "2 visible");
   await click("Select output Enclosure base"); await volume(base);
   // The extrusion itself is feasible, but would destroy the downstream cavity floor.
   await click("Edit extrusion Enclosure base");

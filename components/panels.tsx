@@ -71,6 +71,8 @@ type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?
 export function Explorer({ editor: e, close, editSketch, start, combine, finish }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
+  const visible = e.project.parts.filter(p =>
+    displayed(e.project.features, p) && (!e.isolated || e.part?.id === p.id));
   return <>
     <div className="panel-head"><span>Design explorer</span><IconButton title="Collapse explorer" icon={X} click={close} /></div>
     <div className="panel-scroll tree">
@@ -158,7 +160,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish 
       </details>
     </div>
     <div className="panel-foot"><Layers3 size={15} />{e.project.parts.length} bodies
-      <span className="ml-auto">{e.project.parts.filter(p => displayed(e.project.features, p)).length} visible</span></div>
+      <span className="ml-auto">{visible.length} visible</span></div>
   </>;
 }
 
