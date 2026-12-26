@@ -3,7 +3,9 @@ import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { addBody, box, commit, current, putExtrusion, putSketch, replace, zero, type Part, type Project } from "../lib/model";
+import { addBody, box, commit, current, decode, encode, extrusionKey, jump, putExtrusion, putSketch,
+  replace, storageKey, zero, type Part, type Project } from "../lib/model";
+import { ProjectSlot } from "../lib/persistence";
 import type { Extrusion } from "../lib/extrusion";
 import { automatic } from "../lib/relations";
 import { settle } from "../lib/sketch-transaction";
@@ -111,4 +113,93 @@ test("placement is applied once across two dependent extrusions for 100 rebuilds
     assert.ok(engine.cacheSize <= 96);
     assert.equal(k.shapeCount, 0);
   }
+});
+
+test("lost wall and reversed cap fail atomically; no implicit reassignment or broken redo", async () => {
+  const p = await attach(await attach(plateProject, "plate", "outer:line:e0", "Wall"), "plate", "end", "Cap");
+  let accepted = await regenerate(commit(base, "Attached", p), engine);
+  const previous = accepted;
+  const broken = { ...drawing, constraints: [], entities: drawing.entities.slice(1) };
+  assert.throws(() => putSketch(p, broken), /plate:.*Wall/);
+  const reversed = pad(p, "plate", "s", 20, "negative");
+  const attempt = commit(previous.doc, "Reverse", reversed);
+  await assert.rejects(async () => { accepted = await regenerate(attempt, engine); }, /Cap on plate.*reversed/);
+  assert.equal(accepted, previous);
+  assert.equal(encode(accepted.doc), previous.text);
+  await assert.rejects(engine.verifyHistory(jump(attempt, 1)), /Revision 3.*Cap/);
+  const repaired = await regenerate(commit(accepted.doc, "Correct", pad(p, "plate", "s", 30)), engine);
+  near(repaired.scene.attachments.get("Cap")!.world.origin, [0, 0, 30]);
+  assert.deepEqual(current(repaired.doc).sketches, p.sketches);
+});
+
+test("direct and indirect extrusion support cycles are rejected before evaluation", async () => {
+  const p = pad(await attach(plateProject, "plate", "end", "Top"), "child", "Top", 10);
+  for (const id of ["plate", "child"]) {
+    const draft = await attach(p, id, "end", "Cycle");
+    const last = draft.sketches.at(-1)!;
+    const cyclic = { ...p, sketches: [{ ...last, id: "s", entities: drawing.entities }, p.sketches[1]],
+      features: p.features.map(f => f.kind === "sketch" && f.target === "s" ? { ...f, inputs: [`extrude:pad-${id}`] } : f) };
+    assert.throws(() => commit(base, "Cycle", cyclic), /Circular/);
+  }
+});
+
+test("v4 migration preserves every extrusion snapshot and storage; no inferred or injected supports", async () => {
+  const doc = jump(commit(commit(base, "Plate", plateProject), "Depth", pad(plateProject, "plate", "s", 50)), 1);
+  const raw = JSON.stringify({ ...doc, format: "luban/4" });
+  const slots = new Map([[extrusionKey, raw]]);
+  const store = { getItem: (key: string) => slots.get(key) ?? null,
+    setItem: (key: string, value: string) => { slots.set(key, value); } };
+  const slot = new ProjectSlot();
+  const migrated = slot.read(store)!;
+  assert.equal(slot.legacy, true);
+  assert.deepEqual(migrated, doc);
+  await engine.verifyHistory(migrated);
+  slot.accept(); slot.write(store, (await regenerate(migrated, engine)).text);
+  assert.equal(slots.get(extrusionKey), raw);
+  assert.equal(slots.get(storageKey), encode(doc));
+  const attached = commit(doc, "Face", await attach(plateProject, "plate", "end", "Top"));
+  assert.throws(() => decode(JSON.stringify({ ...attached, format: "luban/4" })), /cannot contain/);
+  const s = current(attached).sketches.at(-1)!;
+  assert.ok(s.plane === "UV");
+  for (const patch of [{ body: "missing" }, { type: "cylinder" }, { faceIndex: 0 }, { roles: ["end", "start"] }]) {
+    assert.throws(() => decode(JSON.stringify(attached, (key, value) => key === "reference" ? { ...value, ...patch } : value)));
+  }
+  assert.throws(() => decode(JSON.stringify(attached, (key, value) => key === "feature" ? "gone" : value)), /missing source/);
+});
+
+test("fresh v5 graph replay keeps sketch edits, parent placement and dependent solids synchronized", async () => {
+  let doc = commit(base, "Plate", plateProject);
+  const step = (name: string, p: Project) => { doc = commit(doc, name, p); };
+  step("Attach", await attach(plateProject, "plate", "end", "Top"));
+  const top = current(doc).sketches[1];
+  const resized = settle({ sketch: { ...top, constraints: top.constraints.map(c => ({ ...c, value: 12 })) } }).sketch;
+  step("Radius", putSketch(current(doc), resized));
+  step("Rename", putSketch(current(doc), { ...resized, name: "Circular" }));
+  step("Hide", putSketch(current(doc), { ...resized, name: "Circular", visible: false }));
+  step("New body", pad(current(doc), "child", "Top", 15));
+  step("Depth", pad(current(doc), "plate", "s", 50));
+  const parent = current(doc).parts.find(p => p.id === "plate")!;
+  step("Move", replace(current(doc), { ...parent, position: [5, 6, 7] }));
+  step("Rotate", replace(current(doc), { ...parent, position: [5, 6, 7], rotation: [90, 0, 0] }));
+  const opened = decode(encode(doc));
+  assert.deepEqual(opened, doc);
+  const fresh = new Geometry({ analyze: async items => regions(items),
+    build: async jobs => jobs.map(j => adapter(k).build(j.recipe)), dispose() {} });
+  await fresh.verifyHistory(opened);
+  for (const index of [9, 8, 7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    const revision = jump(opened, index);
+    const { scene } = await regenerate(revision, fresh);
+    assert.deepEqual(current(revision), doc.revisions[index].project);
+    assert.equal(scene.has("child"), index >= 6);
+    if (index < 2) { assert.equal(scene.attachments.size, 0); continue; }
+    const frame = scene.attachments.get("Top")!.world;
+    near(frame.origin, index === 9 ? [5, -44, 7] : index === 8 ? [5, 6, 57] : [0, 0, index >= 7 ? 50 : 20]);
+    if (index >= 6) {
+      const child = scene.get("child")!;
+      assert.ok(Math.abs(child.volume - 144 * Math.PI * 15) < 1e-7);
+      near(child.topology.face.find(f => f.role === "start")!.centroid, world(frame, [20, 15]));
+    }
+  }
+  fresh.dispose();
+  assert.equal(fresh.cacheSize, 0); assert.equal(k.shapeCount, 0);
 });

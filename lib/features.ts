@@ -81,8 +81,11 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
       const source = project.sketches.find(s => s.id === sourceId(f));
       if (!source || source.archived) throw Error(`${body.name} needs an active source sketch. Hide it instead of archiving.`);
       const valid = new Set(source.entities.filter(e => !e.construction && e.kind !== "point").map(e => `${e.kind}:${e.id}`));
-      for (const token of f.profile.split(/[,|]/)) if (!valid.delete(token))
-        throw Error(`${body.name}: missing or repeated profile edge ${token}. Restore the original boundary and holes.`);
+      for (const token of f.profile.split(/[,|]/)) if (!valid.delete(token)) {
+        const attached = project.sketches.filter(s => s.plane === "UV" && s.support.reference.body === body.id);
+        const reason = attached.length ? ` Required by ${attached.map(s => s.name).join(", ")}.` : "";
+        throw Error(`${body.name}: missing or repeated profile edge ${token}.${reason} Restore the original boundary and holes.`);
+      }
       continue;
     }
     const expected = required.get(featureId(f));
