@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.5C: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, editable body-to-body Union, Subtract and Intersect, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.5D: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, editable body-to-body Union, Subtract and Intersect, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -82,11 +82,20 @@ Face sketches suggest their support as target. Origin sketches with several bodi
 
 The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
 
+## Round or bevel selected edges
+
+1. On a plain 100 × 60 × 20 mm box, choose **Fillet**, choose the box and click a long edge in **Select edges**. Alternatively select in Edge mode before opening the tool. **Browse edges** identifies the top front edge by `Y- / Z+`. Hover or focus a row to locate it. Toggle edges, remove a row or use **Clear** to change the set.
+2. Enter a **Radius** of 5 mm. Compare the sharp input with the highlighted result. The expected volume is 119,463.49541 mm³. Check the affected contour: Open CASCADE continues through tangent edges automatically. **Apply Fillet** commits one revision. **Cancel** discards the preview.
+3. Choose **Chamfer** on the opposite `Y+ / Z-` edge. **Distance** is the setback on each face, not the bevel width. At a square corner 2 mm produces a 2.82843 mm wide face and removes another 200 mm³ along this edge.
+4. Reopen Fillet in Body history. The input shows the original sharp edges. Rename it, change the set or try 8 mm. The preview shows this step; Apply rebuilds the later chamfer too. If a downstream reference fails, correct the draft or cancel. Undo and redo move through accepted edits only.
+
+Use up to 64 distinct straight edges or complete circular rims from **one** body per feature. Plain boxes, cylinders, straight-sided extrusions, pockets, bosses, holes and Boolean descendants need two unique, named adjacent faces. A visible edge need not be reusable: seams, partial arcs, ambiguous splits and unclassified boundaries are rejected. Some unique planar chamfer faces also support sketches. Concave finishes can add material. The tool never reduces your value to force a fit. The older `Fillet 2 mm` command still edits a primitive box, not a selective feature.
+
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/7` stores editable recipes, ordered feature inputs, tool retention, extents, semantic face supports, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/6` migrate explicitly. Existing New Body, Join and Cut features retain their original meaning. Earlier browser slots remain intact. **Older releases cannot open v7 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v7 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/8` stores editable recipes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/7` migrate explicitly. Primitive rounds, extrusion and Combine features retain their original meaning. Earlier browser slots remain intact. **Older releases cannot open v8 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v8 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
@@ -99,4 +108,4 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 
 ## Scope
 
-**2D** is an inspection view; **Create Sketch** enters drawing mode. Up to 32 total Join, Cut and Combine steps per project. One target and one tool per Combine. Modified bodies cannot be duplicated. No suppression, feature reordering, multi-solid results or selective fillets. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits, mathematical checks and measurements. Run `npx tsx tests/combine.bench.ts` for body operations, `npx tsx tests/modifications.bench.ts` for sequential modeling, `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Up to 32 total Join, Cut, Combine, Fillet and Chamfer steps per project. One target and one tool per Combine. Modified bodies cannot be duplicated. No suppression, feature reordering, multi-solid results, variable radii, asymmetric or angled chamfers. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits, mathematical checks and measurements. Run `npx tsx tests/finish.bench.ts` for finishing, `npx tsx tests/combine.bench.ts` for body operations, `npx tsx tests/modifications.bench.ts` for sequential modeling, `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
