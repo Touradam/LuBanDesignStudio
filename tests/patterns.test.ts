@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { Matrix4, Vector3 } from "three";
 import { OcctKernel } from "occt-wasm";
 import { adapter } from "../lib/kernel";
-import { box } from "../lib/model";
+import { box, cylinder } from "../lib/model";
 import { rows } from "../lib/placement";
 import type { Chain } from "../lib/boolean";
 import type { Instance } from "../lib/repetition";
@@ -98,4 +98,23 @@ test("Linear: noninteger, empty, excessive, parallel and overlapping patterns fa
   assert.throws(() => instances({ ...line, spacing: 0 }), /positive/);
   assert.throws(() => instances({ ...line, second: { axis: "X", count: 2, spacing: 20, reverse: true } }), /perpendicular/);
   assert.throws(() => adapter(k).build(holes(-40, 0, instances({ ...line, spacing: 5 }))), /overlaps/);
+});
+
+test("Circular: eight full or five partial flange holes at exact 45 degree intervals", () => {
+  for (const count of [8, 5]) for (const reverse of [false, true]) {
+    const angle = count === 8 ? Math.PI * 2 : Math.PI;
+    const list = instances({ kind: "circular", axis: "Z", count, angle, reverse });
+    assert.equal(list.length, count - 1);
+    const chain = holes(35, 0, list);
+    chain.base = cylinder(100, 12, 20);
+    const seed = chain.steps[0];
+    assert.ok("plane" in seed);
+    seed.plane = { ...frames.XY, origin: [0, 0, 6] };
+    centers(chain, Array.from({ length: count }, (_, i) => {
+      const a = (reverse ? -1 : 1) * i * Math.PI / 4;
+      return [35 * Math.cos(a), 35 * Math.sin(a)];
+    }), 2400 * Math.PI * 12, 12);
+  }
+  for (const angle of [0, -1, 7]) assert.throws(() =>
+    instances({ kind: "circular", axis: "Z", count: 5, angle, reverse: false }));
 });

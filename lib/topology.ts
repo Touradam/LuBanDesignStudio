@@ -7,6 +7,7 @@ export type Face = {
   kind: "face"; id: number; type: string; area: number; centroid: Vector; bounds: BoundingBox;
   normal?: Vector; point?: Vector; radius?: number; boundaries: number; role?: string;
   majorRadius?: number; minorRadius?: number;
+  axis?: { point: Vector; direction: Vector };
   edges: number[]; adjacent: number[]; offset: number; count: number;
 };
 export type Edge = {
@@ -90,6 +91,7 @@ export function extractTopology(k: OcctKernel, shape: ShapeHandle, mesh: Mesh): 
       ...location(k, f, type), centroid: xyz(k.getSurfaceCenterOfMass(f)),
       boundaries: k.subShapesIndexed(shape, f, "wire").length,
       ...(surface?.kind === "torus" && { majorRadius: surface.majorRadius, minorRadius: surface.minorRadius }),
+      ...(surface?.kind === "cylinder" && { axis: { point: xyz(surface.location), direction: xyz(surface.axis) } }),
       ...(surface && "radius" in surface && { radius: surface.radius }) };
   });
   return { face, edge, vertex, lines: wire.points };

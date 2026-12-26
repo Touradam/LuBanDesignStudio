@@ -7,15 +7,17 @@ import { rows } from "./placement";
 export const instanceLimit = 64;
 const count = z.int("Count must be a whole number.").min(2, "Include the seed and at least one copy.").max(instanceLimit);
 const axis = z.union([z.enum(["X", "Y", "Z"]), referenceSchema]);
-const direction = z.strictObject({
+const linearDirection = z.strictObject({
   axis, count, spacing: z.number().min(0.001, "Spacing must be positive (at least 0.001 mm).").max(10000),
   reverse: z.boolean(),
 });
 const mirror = z.strictObject({
   kind: z.literal("mirror"), plane: z.union([z.enum(["XY", "XZ", "YZ"]), referenceSchema]),
 });
-const linear = direction.extend({ kind: z.literal("linear"), second: direction.optional() });
-export const patternSchema = z.discriminatedUnion("kind", [mirror, linear]).refine(
+const linear = linearDirection.extend({ kind: z.literal("linear"), second: linearDirection.optional() });
+const circular = z.strictObject({ kind: z.literal("circular"), axis, count, reverse: z.boolean(),
+  angle: z.number().positive("The total angle must be positive.").max(2 * Math.PI, "Use at most 360°.") });
+export const patternSchema = z.discriminatedUnion("kind", [mirror, linear, circular]).refine(
   p => p.kind !== "linear" || p.count * (p.second?.count ?? 1) <= instanceLimit,
   `Use at most ${instanceLimit} instances including the seed.`);
 export type PatternSpec = z.infer<typeof patternSchema>;
@@ -37,8 +39,16 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
   });
   const parsed = patternSchema.safeParse(spec);
   if (!parsed.success) throw Error(parsed.error.issues[0].message);
+  if (spec.kind === "circular") {
+    const { point, direction } = typeof spec.axis === "string"
+      ? { point: new Vector3(), direction: new Vector3(...axes[spec.axis]) } : resolve(spec.axis, "axis");
+    const pitch = spec.angle / (spec.angle === 2 * Math.PI ? spec.count : spec.count - 1);
+    const u = direction.clone().normalize();
+    return Array.from({ length: spec.count - 1 }, (_, i) => instance(`${i + 1}`,
+      about(point, new Matrix4().makeRotationAxis(u, (spec.reverse ? -1 : 1) * pitch * (i + 1)))));
+  }
   if (spec.kind === "linear") {
-    const increment = (item: z.infer<typeof direction>) => {
+    const increment = (item: z.infer<typeof linearDirection>) => {
       const u = typeof item.axis === "string" ? new Vector3(...axes[item.axis]) : resolve(item.axis, "line").direction.clone();
       return u.normalize().multiplyScalar(item.spacing * (item.reverse ? -1 : 1));
     };
