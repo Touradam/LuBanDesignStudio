@@ -76,6 +76,14 @@ export async function combineWorkflow(browser: Browser, url: string, touch = fal
     await click("Pick target in viewport");
     const canvas = page.locator(".combine-mode canvas");
     await canvas.waitFor();
+    // A visible canvas can precede the first Three.js draw and pick handlers.
+    // Wait for the real renderer, not just the DOM node, before the single pick.
+    await page.waitForFunction(() => {
+      const element = document.querySelector<HTMLCanvasElement>(".combine-mode canvas[data-engine]");
+      const gl = element?.getContext("webgl2");
+      return gl && !gl.isContextLost() && !!gl.getParameter(gl.CURRENT_PROGRAM);
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await canvas.click();
     await page.waitForFunction(() => document.querySelector<HTMLSelectElement>("[aria-label='Target body']")?.value === "A");
   }
