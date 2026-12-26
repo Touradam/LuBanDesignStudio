@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { applyProps, Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls, Edges } from "@react-three/drei";
+import { OrbitControls, Edges, Line } from "@react-three/drei";
 import { Vector3 } from "three";
 import { Geometry } from "../../lib/geometry";
 import type { Prism } from "../../lib/extrusion";
+import type { Revolution } from "../../lib/revolve";
 import type { Chain } from "../../lib/boolean";
 import type { DisplayMesh, Recipe, Solid } from "../../lib/kernel";
 import { message } from "../../lib/model";
@@ -12,7 +13,7 @@ import { GraphicsBoundary } from "../viewport";
 
 // Serial tail plus a short debounce. A superseded request cannot publish its
 // mesh, and an obsolete request still waiting behind the active one is skipped.
-type Program = Prism | Chain;
+type Program = Prism | Chain | Revolution;
 export function usePreview(recipe?: Recipe, upstream = false) {
   const [engine] = useState(() => new Geometry());
   const tail = useRef(Promise.resolve());
@@ -55,10 +56,11 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
     new Vector3(b.xmax + b.xmin, b.ymax + b.ymin, b.zmax + b.zmin).multiplyScalar(0.5), [b]);
   const span = Math.hypot(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin);
   const step = recipe.kind === "Chain" ? recipe.steps.at(-1)! : recipe;
-  if (!("parameters" in step)) throw Error("Select a sketch extrusion for this preview.");
-  const { plane, parameters } = step;
-  const depth = parameters.mode === "through" ? solid.changes!.at(-1)!.depth : parameters.depth;
-  const signed = parameters.direction === "negative" ? -depth : depth;
+  if (!("plane" in step)) throw Error("Select a sketch feature for this preview.");
+  const { plane } = step;
+  const parameters = "parameters" in step ? step.parameters : undefined;
+  const depth = parameters?.mode === "through" ? solid.changes!.at(-1)!.depth : parameters?.depth ?? 0;
+  const signed = parameters?.direction === "negative" ? -depth : depth;
   const [u, v] = local(plane, solid.toolCenter ?? [center.x, center.y, center.z]);
   const origin = new Vector3(...world(plane, [u, v]));
   const previous = useRef<Vector3 | null>(null);
@@ -72,7 +74,10 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
     camera.updateProjectionMatrix();
     invalidate();
   }, [camera, center, span, size, invalidate]);
-  const both = parameters.mode === "symmetric";
+  const both = parameters?.mode === "symmetric";
+  const axis = "axis" in step ? step.axis.map(point => new Vector3(...world(plane, point))) : undefined;
+  const along = axis && axis[1].clone().sub(axis[0]).normalize();
+  const mid = along && axis && axis[0].clone().addScaledVector(along, center.clone().sub(axis[0]).dot(along));
   return <>
     <hemisphereLight intensity={1.65} />
     <directionalLight intensity={2} position={[4, -3, 7]} />
@@ -80,7 +85,10 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
     <Surface key={`${view}:${solid.volume}`} data={view === "Original" && solid.original ? solid.original : solid} />
     {view === "Changes" && solid.delta && "operation" in step &&
       <Surface data={solid.delta} accent={step.operation === "join" ? "#168b5b" : "#dc5429"} />}
-    {view === "Changes" && (both ? [1, -1] : [Math.sign(signed)]).map(sign => <arrowHelper key={sign}
+    {view === "Changes" && along && mid && <Line
+      points={[mid.clone().addScaledVector(along, -span * 0.63), mid.clone().addScaledVector(along, span * 0.63)]}
+      color="#ef641b" dashed dashSize={span / 28} gapSize={span / 80} lineWidth={2} depthTest={false} renderOrder={10} />}
+    {view === "Changes" && parameters && (both ? [1, -1] : [Math.sign(signed)]).map(sign => <arrowHelper key={sign}
       onUpdate={arrow => {
         for (const child of [arrow.line, arrow.cone]) {
           child.renderOrder = 10;

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
-  Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Link2, Move3D, Plus, Rotate3D, Ruler,
+  Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Link2, Move3D, Plus, Rotate3D, RotateCw, Ruler,
   ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, Blend, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
@@ -9,7 +9,7 @@ import { linkedName } from "../lib/bindings";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
-import { bodySteps, consumed, displayed, featureId, orderFeatures, ownerOf, sourceId, type Combine, type Sweep } from "../lib/features";
+import { bodySteps, consumed, displayed, featureId, orderFeatures, ownerOf, sourceId, type Combine, type ProfileFeature } from "../lib/features";
 import { operations, stateName, Volumes } from "./combine/details";
 import { finishModes, FinishMetrics, type OpenFinish } from "./finish/details";
 import { extents } from "../lib/placement";
@@ -17,7 +17,7 @@ import { Inspection } from "./inspection";
 
 import { supportLabel } from "../lib/support";
 
-export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3 };
+export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3, Revolution: RotateCw };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
   icon: LucideIcon; title: string; click: () => void; active?: boolean; disabled?: boolean;
 }) {
@@ -67,7 +67,7 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
   </>;
 }
 
-type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void;
+type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: ProfileFeature | "revolve") => void;
   combine: (f?: Combine) => void; finish: OpenFinish };
 export function Explorer({ editor: e, close, editSketch, start, combine, finish }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
@@ -93,22 +93,24 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish 
           <PenLine size={15} /><span>{s.name}</span><small className="truncate max-w-24">{s.archived ? "Archive" : supportLabel(e.project, s)}</small>
         </button>
         {!s.archived && <IconButton icon={Layers3} title={`Extrude ${s.name}`} click={() => start(s)} />}
+        {!s.archived && <IconButton icon={RotateCw} title={`Revolve ${s.name}`} click={() => start(s, "revolve")} />}
         {!s.archived && <IconButton icon={s.visible ? Eye : EyeOff} title={`${s.visible ? "Hide" : "Show"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, visible: !s.visible }, "Sketch visibility")} />}
         <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
       </div>)}
-      {e.project.features.some(f => f.kind === "extrude" || "body" in f) && <div className="extrusion-tree">
+      {e.project.features.some(f => "output" in f || "body" in f) && <div className="extrusion-tree">
         <div className="sketch-heading">Body history</div>
         {e.project.parts.map(body => {
           const owner = ownerOf(e.project.features, body.id);
+          const OwnerIcon = owner?.kind === "revolve" ? RotateCw : Layers3;
           const steps = bodySteps(e.project.features, body.id);
           if (!steps.length && !owner) return null;
           return <div key={body.id}>
             <div className="sketch-row">
-              {owner ? <button aria-label={`Edit extrusion ${body.name}`} onClick={() =>
+              {owner ? <button aria-label={`Edit ${owner.kind === "revolve" ? "revolve" : "extrusion"} ${body.name}`} onClick={() =>
                 start(e.project.sketches.find(s => s.id === sourceId(owner)), owner)}>
-                <Layers3 size={15} /><span>{body.name}<small>{e.project.sketches.find(s => s.id === sourceId(owner))?.name} → {body.name}</small></span>
+                <OwnerIcon size={15} /><span>{body.name}<small>{e.project.sketches.find(s => s.id === sourceId(owner))?.name} → {body.name}</small></span>
               </button> : <button onClick={() => e.select(body.id)}><Box size={15} />{body.name}</button>}
               <IconButton icon={Crosshair} title={`Select output ${body.name}`} click={() => e.select(body.id)}
                 active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
@@ -149,8 +151,8 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish 
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
               : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
-              : f.kind === "modify" || f.kind === "finish" ? `${f.operation} · ${f.name}`
-              : f.kind === "extrude" ? `Extrude · ${e.project.parts.find(p => p.id === f.output)?.name}`
+              : f.kind === "modify" || f.kind === "finish" || f.kind === "turn" ? `${f.operation} · ${f.name}`
+              : "output" in f ? `${f.kind === "revolve" ? "Revolve" : "Extrude"} · ${e.project.parts.find(p => p.id === f.output)?.name}`
               : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
               : e.project.sketches.find(s => s.id === f.target)?.name;
             return <li key={featureId(f)} title={featureId(f)}>
@@ -221,7 +223,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
   return <>
     <div className="section">
       <div className="selected-name"><i><Icon size={19} /></i><div>
-        <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, feature ? "Rename extrusion" : "Rename body")} />
+        <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, feature?.kind === "extrude" ? "Rename extrusion" : "Rename body")} />
         <small>{p.shape.kind} · Solid body</small>
       </div></div>
       <div className="flex items-center gap-1 mt-3">
@@ -239,15 +241,18 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
       </div>
     </div>
     {feature && source && solid && <div className="section feature-properties">
-      <h3><Layers3 />Extrusion <small>New Body</small></h3>
+      <h3><Icon />{feature.kind === "revolve" ? "Revolve" : "Extrusion"} <small>New Body</small></h3>
       <p>{source.name} · {supportLabel(e.project, source)}</p>
       <p title={feature.profile}>Profile: {feature.profile.split(/[,|]/)[0]} · {feature.profile.split("|").length - 1} holes</p>
-      <p>{feature.parameters.mode === "symmetric" ? "Symmetric" : `One-sided · ${feature.parameters.direction}`}</p>
-      <p>Depth: {+(feature.parameters.depth / e.factor).toPrecision(9)} {e.units}</p>
+      {feature.kind === "revolve" ? <p>{+(feature.parameters.angle * 180 / Math.PI).toPrecision(9)}° · {feature.parameters.direction} · {
+        typeof feature.parameters.axis === "string" ? feature.parameters.axis : "sketch line"}</p> : <>
+        <p>{feature.parameters.mode === "symmetric" ? "Symmetric" : `One-sided · ${feature.parameters.direction}`}</p>
+        <p>Depth: {+(feature.parameters.depth / e.factor).toPrecision(9)} {e.units}</p>
+      </>}
       <ParameterLink name={linkedName(e.project, featureId(feature))} />
       <p>Profile area: {+(solid.profileArea! / e.factor ** 2).toPrecision(9)} {e.units}²</p>
       <div className="flex flex-wrap gap-2 mt-3">
-        <Button variant="default" size="sm" onClick={() => start(source, feature)}>Edit extrusion</Button>
+        <Button variant="default" size="sm" onClick={() => start(source, feature)}>Edit {feature.kind === "revolve" ? "revolve" : "extrusion"}</Button>
         <Button variant="outline" size="sm" onClick={() => editSketch(source)}>Edit source sketch</Button>
       </div>
     </div>}
@@ -285,15 +290,16 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
         </div>;
       }
       const sketch = e.project.sketches.find(s => s.id === sourceId(f))!;
-      const change = solid?.changes?.find(c => c.id === f.target);
+      const change = (f.kind === "turn" ? solid?.turns : solid?.changes)?.find(c => c.id === f.target);
       const format = (v: number) => `${+(v / e.factor ** 3).toPrecision(9)} ${e.units}³`;
       const next = e.project.features.filter(node => node.inputs.includes(featureId(f))).map(node =>
         "name" in node ? node.name : e.project.sketches.find(s => s.id === node.target)?.name);
       return <div key={featureId(f)} className="section feature-properties">
         <h3>{f.operation === "join" ? <SquarePlus /> : <SquareMinus />}{f.name}<small>{f.operation}</small></h3>
         <p>{sketch.name} → {p.name}</p>
-        <p>{f.parameters.mode === "through" ? "Through All" : `${+(f.parameters.depth / e.factor).toPrecision(9)} ${e.units}`}
-          {" · "}{f.parameters.mode === "symmetric" ? "Symmetric" : f.parameters.direction}</p>
+        {f.kind === "turn" ? <p>Revolve · {+(f.parameters.angle * 180 / Math.PI).toPrecision(9)}° · {f.parameters.direction}</p>
+          : <p>{f.parameters.mode === "through" ? "Through All" : `${+(f.parameters.depth / e.factor).toPrecision(9)} ${e.units}`}
+            {" · "}{f.parameters.mode === "symmetric" ? "Symmetric" : f.parameters.direction}</p>}
         <ParameterLink name={linkedName(e.project, featureId(f))} />
         {change && <><p>{format(change.before)} → {format(change.after)}</p>
           <p>{f.operation === "join" ? "Added" : "Removed"}: {format(Math.abs(change.after - change.before))}</p></>}
@@ -303,7 +309,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
     })}
     <div className="section">
       <h3><Ruler />Dimensions</h3>
-      {p.shape.kind === "Extrusion" && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
+      {feature && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
       {bodyParameters(p).map(({ key, value, unit }) => {
         if (p.shape.kind === "Box") {
           if (p.shape.rim && key === "slots") return null;
@@ -339,7 +345,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
 function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   const [text, setText] = useState("");
   const examples = ["Use ABS", "Use Aluminum"];
-  if (part.shape.kind !== "Extrusion") examples.unshift("Make it 20% smaller");
+  if (part.shape.kind !== "Extrusion" && part.shape.kind !== "Revolution") examples.unshift("Make it 20% smaller");
   if (part.shape.kind === "Box" && !part.shape.rim) examples.push("Set 6 slots", "Fillet 2 mm");
   if (part.shape.kind === "Cylinder") examples.push("Bore 4 mm");
   function submit(ev: FormEvent) { ev.preventDefault(); void e.propose(text); }
@@ -350,7 +356,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
       <h3>Preview</h3>
       <p>{e.preview.doc.revisions[e.preview.doc.index].label}</p>
       {[current(e.doc).parts.find(p => p.id === part.id)!, part].map((p, i) =>
-        <p key={i} className="hint">{i ? "After" : "Before"}: {p.shape.kind === "Extrusion" ? "Extrusion" : `${dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm`} · {p.material}
+        <p key={i} className="hint">{i ? "After" : "Before"}: {p.shape.kind === "Extrusion" || p.shape.kind === "Revolution" ? p.shape.kind : `${dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm`} · {p.material}
           {p.shape.kind === "Box" && ` · R${+p.shape.fillet.toFixed(4)} mm`}
           {p.shape.kind === "Box" && (p.shape.rim
             ? ` · Rim ${+p.shape.rim.toFixed(4)} mm · Floor ${+p.shape.floor.toFixed(4)} mm`

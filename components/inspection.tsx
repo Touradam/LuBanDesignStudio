@@ -35,7 +35,7 @@ export function Inspection({ editor, onFace, finish }: { editor: Editor; onFace:
         : `Smaller angle: ${+pair.value.toFixed(7)}°` : "Select two vertices, straight edges or planar faces to measure."}</strong>
     </div>}
     <p className="font-semibold capitalize">{type} · {e.kind}</p>
-    <p>{part.name} · {source ? `Extrusion from ${source.name}` : part.shape.kind}</p>
+    <p>{part.name} · {source ? `${part.shape.kind} from ${source.name}` : part.shape.kind}</p>
     <p className="hint">{ref ? `Role: ${ref.roles.join(" + ")}` : "Runtime only · no unique persistent role"}</p>
     {e.kind === "edge" && (items.every(i => i.body === part.id && edgeSchema.safeParse(i.ref).success)
       ? <div className="flex gap-2 mt-2">
@@ -48,6 +48,10 @@ export function Inspection({ editor, onFace, finish }: { editor: Editor; onFace:
     <dl>
       {e.kind === "face" && <>
         <dt>Area</dt><dd>{quantity(e.area, units, 2)}</dd>
+        {e.majorRadius !== undefined && e.minorRadius !== undefined && <>
+          <dt>Major radius</dt><dd>{length(e.majorRadius)}</dd>
+          <dt>Minor radius</dt><dd>{length(e.minorRadius)}</dd>
+        </>}
         <dt>Boundaries</dt><dd>{e.boundaries}</dd>
         <dt>Adjacent faces</dt><dd>{e.adjacent.length}</dd>
         <dt>Boundary edges</dt><dd>{e.edges.filter(i => {

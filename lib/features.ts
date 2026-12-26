@@ -33,6 +33,7 @@ const turn = step.extend({ kind: z.literal("turn"), operation: z.enum(["join", "
 export type RevolveFeature = z.infer<typeof revolve>;
 export type Turn = z.infer<typeof turn>;
 export type Sweep = ExtrudeFeature | Modification;
+export type ProfileFeature = Sweep | RevolveFeature | Turn;
 const combineSchema = z.strictObject({
   kind: z.literal("combine"), target: identifier, body: identifier, tool: identifier,
   operation: z.enum(["union", "subtract", "intersect"]), keepTool: z.boolean(),
@@ -49,7 +50,7 @@ export type Finish = z.infer<typeof finishSchema>;
 export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
-export const sourceId = (feature: Sweep | RevolveFeature | Turn) => feature.inputs[0].slice("sketch:".length);
+export const sourceId = (feature: ProfileFeature) => feature.inputs[0].slice("sketch:".length);
 export const ownerOf = (features: Feature[], output: string) =>
   features.find((f): f is ExtrudeFeature | RevolveFeature => "output" in f && f.output === output);
 export const modifications = (features: Feature[], body: string) =>

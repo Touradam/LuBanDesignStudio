@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
   FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2, Variable,
-  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, Save, Undo2, X,
+  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
@@ -13,7 +13,7 @@ import Parameters from "../components/parameters";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { message, primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
-import { bodySteps, displayed, stepLimit, type Combine, type Finish, type Sweep } from "../lib/features";
+import { bodySteps, displayed, stepLimit, type Combine, type Finish, type ProfileFeature, type Sweep, type RevolveFeature, type Turn } from "../lib/features";
 import { finishingEdge } from "../lib/references";
 import { edgeLimit, type EdgeRef } from "../lib/reference-schema";
 import { finishModes } from "../components/finish/details";
@@ -23,6 +23,7 @@ import type { ViewMemory } from "../components/viewport";
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
 const ExtrudeStudio = dynamic(() => import("../components/extrude/studio"), { ssr: false });
+const RevolveStudio = dynamic(() => import("../components/revolve"), { ssr: false });
 const CombineStudio = dynamic(() => import("../components/combine/studio"), { ssr: false });
 const FinishStudio = dynamic(() => import("../components/finish/studio"), { ssr: false });
 const tools = [
@@ -92,6 +93,7 @@ export default function Studio() {
     }
   }
   const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: Sweep }>();
+  const [revolution, setRevolution] = useState<{ initial: Sketch; existing?: RevolveFeature | Turn }>();
   const [combining, setCombining] = useState<{ existing?: Combine }>();
   const [finishing, setFinishing] = useState<{ operation: Finish["operation"]; existing?: Finish; initial: EdgeRef[] }>();
   const flat = !["Perspective", "Isometric"].includes(view);
@@ -117,10 +119,14 @@ export default function Studio() {
       return e.setError(`This project already has ${stepLimit} modification steps.`);
     e.setError(""); setMenu(false); setCombining({ existing });
   }
-  function start(initial = e.project.sketches.findLast(s => !s.archived), existing?: Sweep) {
+  function start(initial = e.project.sketches.findLast(s => !s.archived), existing?: ProfileFeature | "revolve") {
     if (locked) return;
-    if (!initial) { e.setError("Create or restore a sketch with a closed boundary before extruding."); return; }
+    if (!initial) { e.setError("Create or restore a sketch with a closed boundary first."); return; }
     e.setError(""); setMenu(false);
+    if (existing === "revolve" || existing?.kind === "revolve" || existing?.kind === "turn") {
+      setRevolution({ initial, existing: existing === "revolve" ? undefined : existing });
+      return;
+    }
     setExtrusion({ initial, existing });
   }
   function editSketch(item?: Sketch) {
@@ -151,7 +157,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (parameters || sketch || extrusion || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (parameters || sketch || extrusion || revolution || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -191,6 +197,13 @@ export default function Studio() {
   }} />;
   if (combining) return <CombineStudio editor={e} {...combining} close={applied => {
     setCombining(undefined);
+    if (applied) {
+      e.changeMode("body"); setView("Perspective");
+      setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
+    } else e.setError("");
+  }} />;
+  if (revolution) return <RevolveStudio editor={e} {...revolution} close={applied => {
+    setRevolution(undefined);
     if (applied) {
       e.changeMode("body"); setView("Perspective");
       setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
@@ -283,6 +296,7 @@ export default function Studio() {
             data-active={e.tool === mode} onClick={() => tool(mode)}><Icon />{name}</button>)}
           <div className="divider" />
           <button title="Extrude (E)" onClick={() => start()}><Layers3 />Extrude</button>
+          <button title="Revolve a sketch" onClick={() => start(undefined, "revolve")}><RotateCw />Revolve</button>
           <button title="Combine bodies" onClick={() => combine()}><Blend />Combine</button>
           {(["fillet", "chamfer"] as const).map(op => {
             const { title, Icon } = finishModes[op];

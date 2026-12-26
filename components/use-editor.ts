@@ -4,6 +4,7 @@ import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
 import type { Binding } from "../lib/bindings";
 import type { Changes } from "../lib/parameters/edit";
+import type { RevolveFeature, Turn } from "../lib/features";
 import { bodySteps, displayed, featureId, ownerOf, sourceId, type Combine, type ExtrudeFeature, type Finish, type Modification } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import { EvaluatedScene } from "../lib/support";
@@ -12,7 +13,7 @@ import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, commitParameters, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  addBody, putCombine, putExtrusion, putFinish, putModification, putSketch, replace, zero, type Document, type Part, type Project,
+  addBody, putCombine, putExtrusion, putFinish, putModification, putRevolve, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
@@ -185,11 +186,14 @@ export function useEditor() {
       const copy: Part = { ...source, id, visible: true, name: `${source.name.slice(0, 59)} copy`,
         position: [source.position[0] + box.max.x - box.min.x + 5, source.position[1], source.position[2]] };
       const owner = ownerOf(project.features, source.id);
+      if (owner?.kind === "revolve") return commit(state.doc, "Duplicate", putRevolve(project,
+        { ...owner, target: crypto.randomUUID(), output: id }, copy,
+        project.bindings.find(b => b.target === featureId(owner))?.parameter));
       return commit(state.doc, "Duplicate", owner
         ? putExtrusion(project, { ...owner, target: crypto.randomUUID(), output: id }, copy)
         : addBody(project, copy));
     }, { id, fit: true });
-    if (kind === "Extrusion") throw Error("Choose a source sketch first.");
+    if (kind === "Extrusion" || kind === "Revolution") throw Error("Choose a source sketch first.");
     const shape = primitives[kind];
     const [, , h] = dimensions(shape);
     const top = Math.max(0, ...project.parts.filter(p => displayed(project.features, p)).map(p => placedBounds(p, state.scene.get(p.id)!).max.z));
@@ -246,10 +250,13 @@ export function useEditor() {
     saveSketch: (sketch: Sketch, label: string, fit = false, replacements?: Map<string, string>) =>
       transact(() => {
         const features = replacements ? project.features.map(f =>
-          (f.kind === "extrude" || f.kind === "modify") && sourceId(f) === sketch.id && replacements.has(featureId(f))
+          "profile" in f && sourceId(f) === sketch.id && replacements.has(featureId(f))
             ? { ...f, profile: replacements.get(featureId(f))! } : f) : project.features;
         return commit(state.doc, label, putSketch({ ...project, features }, sketch));
       }, { fit }),
+    revolve: (feature: RevolveFeature | Turn, body?: Part, parameter?: string) =>
+      transact(() => commit(state.doc, `Revolve: ${feature.kind === "turn" ? feature.name : body?.name}`.slice(0, 64),
+        putRevolve(project, feature, body, parameter)), { id: feature.kind === "turn" ? feature.body : feature.output, fit: true }),
     extrude: (feature: ExtrudeFeature, body: Part) =>
       transact(() => commit(state.doc, ownerOf(project.features, body.id) ? "Edit extrusion" : "Create extrusion",
         putExtrusion(project, feature, body)), { id: body.id, fit: true }),
