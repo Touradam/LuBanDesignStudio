@@ -6,7 +6,7 @@ export const instanceLimit = 64;
 export type Instance = { slot: string; matrix: number[] };
 type Common = { input: string; target: string; instances: Instance[] };
 export type RepeatStep = Common & (
-  | { operation: "copy"; slot: string }
+  | { operation: "copy"; slot: string; placement?: number[] }
   | { operation: "join" | "cut"; generator?: string }
 );
 export type Tool = { handle: ShapeHandle; roles: Map<number, string> };
@@ -37,7 +37,9 @@ export function repeatSolid(k: OcctKernel, stock: Tool, seed: Tool, step: Repeat
   if (!instances.length || instances.length >= instanceLimit || new Set(instances.map(i => i.slot)).size !== instances.length)
     throw Error("Invalid instance set.");
   const before = volume(k, stock.handle), size = volume(k, seed.handle);
-  const check = distinct(k, seed.handle);
+  const placed = operation === "copy" && step.placement && step.slot === instances[0].slot
+    ? transformInstance(k, seed.handle, step.placement, seed.roles, size) : seed;
+  const check = distinct(k, placed.handle);
   let result = stock, after = before;
   // Only the first independent output performs the sibling collision pass.
   const verify = operation !== "copy" || step.slot === instances[0].slot;
