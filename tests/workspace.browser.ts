@@ -7,6 +7,7 @@ import { ownerOf } from "../lib/features";
 import { selection } from "./selection.browser";
 import { faceWorkflow } from "./face.browser";
 import { modifyWorkflow } from "./modifications.browser";
+import { combineWorkflow } from "./combine.browser";
 
 const url = `http://127.0.0.1:${Number(process.argv[2] ?? 3000)}`;
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-swiftshader"] });
@@ -540,6 +541,8 @@ try {
   await faceWorkflow(browser, url);
   await modifyWorkflow(browser, url);
   await modifyWorkflow(browser, url, true);
+  await combineWorkflow(browser, url);
+  await combineWorkflow(browser, url, true);
   await extrusionPersistence();
   await extrusion();
   await parametric();
