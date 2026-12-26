@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { latestState, modifications, type Modification } from "../lib/features";
-import { Geometry } from "../lib/geometry";
+import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { addBody, box, current, putModification, putSketch, replace, zero, type Part, type Project } from "../lib/model";
+import { addBody, box, commit, current, decode, encode, jump, putModification, putSketch, replace, storageKey, zero,
+  type Part, type Project } from "../lib/model";
+import { ProjectSlot } from "../lib/persistence";
 import { captureReference } from "../lib/references";
 import { regions } from "../lib/regions";
 import { blank } from "../lib/sample";
@@ -91,4 +93,62 @@ test("a lost floor or split top fails explicitly without rebinding a dependent s
     ? { ...f, profile: regions(slot)[0].ref } : f) }, { ...top.sketches[0], entities: slot });
   await assert.rejects(engine.build(changed), /top on Plate.*split/);
   near(scene.get("plate")!.volume, 120000 - 1152 * Math.PI);
+});
+
+test("native sequential history replays every individual step and branches safely after undo", async () => {
+  let doc = commit(blank(), "Stock", stock);
+  const boss = apply(await attach(stock, "Z+", "bossSketch", disk(10)), "boss", 15, true);
+  doc = commit(doc, "Join", boss);
+  const hole = apply(await attach(boss, "op:boss:end", "holeSketch", disk(4)), "hole");
+  doc = commit(doc, "Through", hole);
+  const f = modifications(hole.features, "plate")[1];
+  const recess = putModification(hole, { ...f, operation: "cut", name: "Counterbore",
+    parameters: { direction: "negative", mode: "one-sided", depth: 8 } });
+  doc = commit(doc, "Blind", recess);
+  const raw = encode(doc);
+  assert.doesNotMatch(raw, /"(positions|indices|topology|handle|faceIndex|triangle)"/);
+  assert.throws(() => decode(raw.replace("luban/6", "luban/5")), /require luban\/6/);
+  const loaded = decode(raw);
+  assert.deepEqual(loaded, doc);
+  await engine.verifyHistory(loaded);
+  for (const index of [4, 3, 2, 1, 2, 3, 4]) {
+    const revision = jump(loaded, index);
+    const { scene } = await regenerate(revision, engine);
+    const solid = scene.get("plate")!;
+    near(solid.volume, 120000 + [0, 0, 1500, 940, 1372][index] * Math.PI);
+    assert.equal(modifications(current(revision).features, "plate").length, Math.min(index - 1, 2));
+    assert.equal(solid.topology.state, index === 1 ? undefined : index === 2 ? "boss" : "hole");
+    assert.equal(solid.topology.face.some(face => face.role === "op:hole:end"), index === 4);
+  }
+  const fork = commit(jump(loaded, 2), "Rename", putModification(boss, { ...modifications(boss.features, "plate")[0], name: "Pad" }));
+  assert.equal(fork.revisions.length, 4);
+  assert.equal(jump(fork, 4), fork);
+  assert.equal(loaded.revisions.length, 5);
+  const bad = structuredClone(loaded);
+  modifications(bad.revisions[2].project.features, "plate")[0].inputs[1] = "modify:hole";
+  assert.throws(() => decode(JSON.stringify(bad)), /predecessor/);
+  const invalid = structuredClone(loaded);
+  invalid.revisions[2].project.sketches[0].entities = disk(10, 100);
+  await assert.rejects(engine.verifyHistory(decode(JSON.stringify(invalid))), /Revision 3: Join boss.*Disconnected/);
+});
+
+test("failed downstream Cut keeps previous geometry and exact autosave; corrected input can retry", async () => {
+  const p = await chain(stock);
+  const previous = await regenerate(commit(blank(), "Drilled", p), engine);
+  const slots = new Map([[storageKey, previous.text]]);
+  const store = { getItem: (key: string) => slots.get(key) ?? null, setItem: (key: string, value: string) => slots.set(key, value) };
+  const slot = new ProjectSlot();
+  slot.read(store); slot.accept();
+  const sketch = p.sketches[1];
+  const attempt = async (x: number) => {
+    const draft = putSketch(p, { ...sketch, entities: disk(4, x) });
+    const next = await regenerate(commit(previous.doc, "Edit drill", draft), engine);
+    slot.write(store, next.text);
+    return next;
+  };
+  await assert.rejects(attempt(100), /Cut hole.*misses/);
+  assert.equal(slots.get(storageKey), previous.text);
+  near(previous.scene.get("plate")!.volume, 120000 + 940 * Math.PI);
+  assert.equal((await attempt(1)).doc.index, previous.doc.index + 1);
+  assert.notEqual(slots.get(storageKey), previous.text);
 });
