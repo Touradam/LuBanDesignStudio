@@ -229,3 +229,32 @@ test("enclosure G: destroyed floor rejects the entire transaction without touchi
   const scene = await model.engine.build(current(restored));
   near(scene.get("base")!.volume, baseVolume); vents(scene.get("lid")!, 32, 3);
 });
+
+test("enclosure: cold native replay preserves every revision, feature pin, body and measurement", async () => {
+  const doc = decode(encode(model.doc));
+  assert.deepEqual(doc, model.doc);
+  assert.equal(doc.revisions.length, 23);
+  const p = current(doc);
+  assert.equal(p.sketches.flatMap(s => s.constraints).length, 126);
+  assert.equal(p.features.filter(f => "body" in f).length, 20);
+  assert.deepEqual(p.parts.map(b => [b.id, b.material]), [["base", "ABS"], ["lid", "Graphite"]]);
+  const fresh = evaluator(kernel);
+  try {
+    await fresh.verifyHistory(doc);
+    const { scene } = await regenerate(doc, fresh);
+    const base = scene.get("base")!, lid = scene.get("lid")!;
+    near(base.volume, baseVolume); mounts(base, 3); vents(lid, 32, 3);
+    for (const [id, solid] of scene) {
+      const original = (await model.engine.build(model.project)).get(id)!;
+      assert.deepEqual(solid.topology.face.map(f => [f.type, f.role]).sort(),
+        original.topology.face.map(f => [f.type, f.role]).sort());
+      assert.equal(solid.topology.edge.length, original.topology.edge.length);
+      assert.equal(solid.topology.vertex.length, original.topology.vertex.length);
+    }
+    const obsolete = fresh.preview(scene.programs.get("finish:lead")!);
+    const latest = fresh.preview(scene.programs.get("modify:vent6")!);
+    await assert.rejects(obsolete, /Cancelled/);
+    near((await latest).volume, lid.volume);
+  } finally { fresh.dispose(); }
+  assert.equal(fresh.cacheSize, 0);
+});
