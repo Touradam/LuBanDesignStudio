@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.4: standalone, single-user parametric sketching, extrusion and topology inspection. The platform described in the supplied `design-studio.md` was not present in this checkout. Nothing here updates the original site, a cloud account, BOM or quotation.
+Phase 2.5A: single-user parametric CAD with associative planar face sketches, New Body extrusion and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -54,11 +54,21 @@ The inspector reports kernel area, length, radius, centroid and a sample normal.
 
 Supported persistent roles survive a rebuild: extrusion start and end caps, side faces tied to one source edge, primitive axis faces on an unmodified box, a cylinder barrel or bore, and a sphere. Seams, poles, fillets, pockets, slots and split faces stay runtime-only. If a role disappears or matches more than one element, the selection is cleared and the inspector says so. Triangle numbers are never saved.
 
+## Sketch on a face
+
+1. Finish the constrained 100 × 60 mm XY rectangle above. Extrude it 20 mm as a **New Body**. Use **2** for Face selection and click the top cap. Check the inspector for `Role: end`.
+2. Choose **Create Sketch on Face** in the inspector, or use **Create Sketch** and pick the selected face instead of an origin plane. On tablets the latter works with the inspector closed.
+3. Dashed teal lines are the face boundaries, including holes. They are read-only, not editable or projected entities. The layers control hides the background solids. Draw anywhere on the infinite U/V plane, even beyond the trim. On this cap U/V correspond to X/Y.
+4. Choose **Circle**, enter Center U = 20, Center V = 15 and Radius = 10 mm. Add it, optionally fix the center and place a radius dimension, then **Finish Sketch**. Reopen the sketch from the explorer to edit its local dimensions.
+5. Extrude this sketch by 15 mm. The separate cylinder occupies Z = 20 to 35 mm and has volume 4,712.38898 mm³. Edit the first extrusion to 50 mm. The cylinder now occupies Z = 50 to 65 mm with the same volume. Undo and redo restore the whole chain.
+
+Supported: all six faces of plain boxes, extrusion start/end caps (including holes), and straight-edge extrusion walls, including inclined walls. Curved surfaces, modified boxes and unresolved roles are not sketch supports. Hiding the parent is safe; archiving it is blocked. Restoring the original profile or cancelling is required if a face disappears, its profile changes identity, or its normal reverses. There is no automatic reassignment. See `docs/architecture.md` for anchoring, placement order and tolerances.
+
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
 
-`luban/4` stores editable recipes, sketches, constraints, dimensions, label positions, extrusion inputs and output IDs, placement, appearance and up to 32 snapshots. This is not a manufacturing interchange file. `luban/1`, `luban/2` and `luban/3` migrate explicitly. Legacy geometry gains no inferred constraints. Earlier browser slots remain intact; earlier versions cannot open v4. On a rejected local save use **Recover original** in the warning or project menu to download the untouched data. If the browser cannot store a backup or another tab changed the active save, download your current work before reloading. A recovery copy of rejected v4 data is stored under `luban:recovery:<uuid>` before the damaged slot can be replaced.
+`luban/5` stores editable recipes, semantic face supports, sketches, constraints, dimensions, label positions, extrusion inputs and output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/4` migrate explicitly without inferring attachments or constraints. Earlier browser slots remain intact. **Older releases cannot open v5 files.** Keep an original download when switching versions. On a rejected local save use **Recover original** to download the untouched data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v5 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
@@ -71,4 +81,4 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 
 ## Scope
 
-**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. Face selection does not create sketches, fillets or booleans. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits and local measurements. Reproduce the extrusion timings with `npx tsx tests/extrusion.bench.ts`.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. No automatic fusion, face cuts, selective fillets or general booleans. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits and local measurements. Run `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
