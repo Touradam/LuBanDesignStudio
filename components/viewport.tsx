@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { applyProps, Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls, Outlines, TransformControls } from "@react-three/drei";
 import * as T from "three";
@@ -33,7 +33,7 @@ function bounds(parts: Part[], sketches: Sketch[], scene: SceneData) {
   }
   const point = new T.Vector3();
   for (const sketch of sketches) for (const entity of sketch.entities) {
-    for (const p of samples(entity)) box.expandByPoint(point.set(...world(sketch.plane, p)));
+    for (const p of samples(entity)) box.expandByPoint(point.set(...world(scene.basis(sketch), p)));
   }
   const size = box.getSize(new T.Vector3());
   return { center: box.getCenter(new T.Vector3()), span: size.length() || 160 };
@@ -108,24 +108,38 @@ function Body({ part, solid, editor, over }: { part: Part; solid: Solid; editor:
 }
 
 // Mounted on explicit framing only. Editing a dimension should never reset the orbit.
-function Rig({ view, parts, sketches, scene, orient }: { view: string; parts: Part[]; sketches: Sketch[]; scene: SceneData; orient: (q: T.Quaternion) => void }) {
+export type ViewMemory = { view: string; frame: number; position: T.Vector3; target: T.Vector3; zoom: number };
+type Bookmark = { memory: RefObject<ViewMemory | null> };
+function Rig({ view, parts, sketches, scene, orient, memory, frame }: Bookmark & {
+  view: string; frame: number; parts: Part[]; sketches: Sketch[]; scene: SceneData; orient: (q: T.Quaternion) => void;
+}) {
   const [{ center, span }] = useState(() => bounds(parts, sketches, scene));
   const { camera, size, invalidate } = useThree();
+  const { get } = useThree();
   const flat = !["Perspective", "Isometric"].includes(view);
   useLayoutEffect(() => {
+    const previous = memory.current;
+    const restore = previous?.view === view && previous.frame === frame;
+    const controls = get().controls;
+    if (restore) center.copy(previous.target);
     const direction = new T.Vector3(...directions[view]).normalize();
     const available = Math.min(size.width, size.height < 600 ? size.height * 0.9 : size.height);
     const ratio = size.height / available;
-    camera.position.copy(center).addScaledVector(direction, span * 2.08 * ratio);
+    if (restore) camera.position.copy(previous.position);
+    else camera.position.copy(center).addScaledVector(direction, span * 2.08 * ratio);
     if (camera instanceof T.OrthographicCamera)
-      applyProps(camera, { zoom: available / (span * 1.25) });
+      applyProps(camera, { zoom: restore ? previous.zoom : available / (span * 1.25) });
     // Keep the lower silhouette clear of the floating toolbar on short screens.
     camera.setViewOffset(size.width, size.height, 0, 31, size.width, size.height);
     camera.lookAt(center);
     camera.updateProjectionMatrix();
     orient(camera.quaternion.clone());
     invalidate();
-  }, [camera, center, span, view, size.width, size.height, orient, invalidate]);
+    return () => {
+      const target = controls && "target" in controls && controls.target instanceof T.Vector3 ? controls.target : center;
+      memory.current = { view, frame, target: target.clone(), position: camera.position.clone(), zoom: camera.zoom };
+    };
+  }, [camera, center, span, view, size.width, size.height, orient, invalidate, memory, frame, get]);
   return <OrbitControls makeDefault target={center} enableDamping={false} enableRotate={!flat}
     minDistance={span * 0.04} maxDistance={span * 50} zoomToCursor
     mouseButtons={{ LEFT: flat ? T.MOUSE.PAN : T.MOUSE.ROTATE, MIDDLE: T.MOUSE.DOLLY, RIGHT: T.MOUSE.PAN }}
@@ -159,8 +173,8 @@ export class GraphicsBoundary extends Component<{ children: ReactNode }, { faile
   }
 }
 
-type Props = { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean };
-export default function Viewport({ editor, view, choose, grid, axes }: Props) {
+type Props = Bookmark & { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean };
+export default function Viewport({ editor, view, choose, grid, axes, memory }: Props) {
   const [rotation, orient] = useState(() => new T.Quaternion());
   const [hovered, setHover] = useState<Pick>();
   const hover = useCallback((item?: Pick) => setHover(old => samePick(old, item) ? old : item), []);
@@ -178,7 +192,7 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
       gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
       onPointerMissed={() => { if (editor.mode === "body") editor.select(""); }}>
       {editor.mode !== "body" && <Picking editor={editor} hover={hover} />}
-      <Rig key={editor.frame} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} />
+      <Rig key={editor.frame} frame={editor.frame} memory={memory} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} />
       <StudioLight />
       {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
         cellColor="#bcc5ce" sectionColor="#abb7c3" cellThickness={0.55} sectionThickness={0.85}
@@ -189,7 +203,7 @@ export default function Viewport({ editor, view, choose, grid, axes }: Props) {
           <planeGeometry args={[600, 600]} />
           <shadowMaterial transparent opacity={0.18} depthWrite={false} />
         </mesh>}
-      {sketches.map(s => <WorldSketch key={`sketch:${s.id}`} sketch={s} />)}
+      {sketches.map(s => <WorldSketch key={`sketch:${s.id}`} sketch={s} plane={editor.scene.basis(s)} />)}
       {parts.map(p => {
         const solid = editor.scene.get(p.id);
         return solid && <Body key={p.id} part={p} solid={solid} editor={editor} over={over} />;

@@ -9,6 +9,7 @@ import { isDrawing, type Session } from "./use-sketch";
 import { ProjectionLayer } from "./world";
 import { Annotations } from "./annotations";
 import { useMovement } from "./use-solver";
+import { boundaryPaths, type Attachment } from "../../lib/support";
 
 function path(e: Exclude<Entity, { kind: "circle" | "point" }>) {
   if (e.kind === "line") return `M${e.a} L${e.b}`;
@@ -46,7 +47,7 @@ function measure(s: Session, p: XY, factor: number, items: Entity[]) {
 const zero: XY = [0, 0];
 type Cursor = { point: XY; label: string };
 const idle = { point: zero, label: "" };
-export function Board({ session: s, editor: e }: { session: Session; editor: Editor }) {
+export function Board({ session: s, editor: e, attachment }: { session: Session; editor: Editor; attachment?: Attachment }) {
   const root = useRef<HTMLDivElement>(null);
   const pan = useRef<{ start: XY; center: XY } | null>(null);
   const [size, resize] = useState<XY>([0, 0]);
@@ -59,18 +60,20 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
   const step = 10 ** Math.floor(Math.log10(100 / zoom));
   const spacing = step * zoom < 19 ? step * 2 : step;
   const { plane, entities } = s.sketch;
+  const parent = attachment?.support.reference.body;
+  const [outline] = useState(() => attachment && parent ? boundaryPaths(attachment, e.scene.get(parent)!) : []);
   const initial = useRef(entities);
-  function fit(items: Entity[], w: number, h: number) {
+  const fit = useCallback((items: Entity[], w: number, h: number) => {
     let xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    for (const e of items) for (const [x, y] of samples(e)) {
+    for (const path of [...outline, ...items.map(samples)]) for (const [x, y] of path) {
       xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
       ymin = Math.min(ymin, y); ymax = Math.max(ymax, y);
     }
-    recenter(items.length ? [(xmin + xmax) / 2, (ymin + ymax) / 2] : zero);
-    const z = items.length ? Math.min(w / Math.max(xmax - xmin, 10), h / Math.max(ymax - ymin, 10)) * 0.7
+    recenter(Number.isFinite(xmin) ? [(xmin + xmax) / 2, (ymin + ymax) / 2] : zero);
+    const z = Number.isFinite(xmin) ? Math.min(w / Math.max(xmax - xmin, 10), h / Math.max(ymax - ymin, 10)) * 0.7
       : Math.min(w / 270, h / 185);
     scale(Math.min(300, Math.max(0.001, z)));
-  }
+  }, [outline]);
   useLayoutEffect(() => {
     let first = true;
     const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
@@ -79,7 +82,7 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
     });
     observer.observe(root.current!);
     return () => observer.disconnect();
-  }, []);
+  }, [fit]);
   function zoomBy(factor: number, focus: XY = center) {
     const z = Math.max(0.001, Math.min(300, zoom * factor));
     recenter(focus.map((n, i) => n - (n - center[i]) * zoom / z) as XY);
@@ -130,7 +133,7 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
   const sx = x0 + zoom * x, sy = y0 - zoom * y;
   return <div className="drawing-board" ref={root}>
     {ghost && e.project.parts.length > 0 && <GraphicsBoundary>
-      <ProjectionLayer editor={e} plane={plane} zoom={zoom} center={center} />
+      <ProjectionLayer editor={e} parent={parent} plane={attachment?.world ?? e.scene.basis(s.sketch)} zoom={zoom} center={center} />
     </GraphicsBoundary>}
     <svg aria-label={`${plane} sketch plane`} className={`sheet ${s.tool}`} onContextMenu={ev => ev.preventDefault()}
       onPointerLeave={() => track({ point: cursor.point, label: "" })}
@@ -142,6 +145,10 @@ export function Board({ session: s, editor: e }: { session: Session; editor: Edi
         </pattern>
       </defs>
       {s.grid && <rect width="100%" height="100%" fill="url(#grid)" />}
+      {attachment && <g aria-label="Supporting face boundaries" pointerEvents="none" fill="none"
+        transform={`translate(${x0} ${y0}) scale(${zoom} ${-zoom})`} stroke="#177689" strokeDasharray="7 4" strokeWidth={1.8}>
+        {outline.map((path, i) => <polyline key={i} points={path.join(" ")} vectorEffect="non-scaling-stroke" />)}
+      </g>}
       <line x1={0} x2={width} y1={y0} y2={y0} stroke="#d77367" />
       <line y1={0} y2={height} x1={x0} x2={x0} stroke="#3f9d83" />
       <circle cx={x0} cy={y0} r={4} fill="#fff" stroke="#47586b" />

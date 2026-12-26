@@ -12,6 +12,8 @@ import { featureId, orderFeatures, ownerOf, sourceId, type ExtrudeFeature } from
 import { extents } from "../lib/placement";
 import { Inspection } from "./inspection";
 
+import { supportLabel } from "../lib/support";
+
 export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3 };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
   icon: LucideIcon; title: string; click: () => void; active?: boolean; disabled?: boolean;
@@ -79,8 +81,8 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
       </div>
       {!e.project.sketches.length && <button className="hint px-3" onClick={() => editSketch()}>Create a sketch on a plane</button>}
       {e.project.sketches.map(s => <div key={s.id} className={`sketch-row ${s.archived ? "archived" : ""}`}>
-        <button disabled={s.archived} aria-label={`Edit ${s.name}`} title={`Edit ${s.name}`} onClick={() => editSketch(s)}>
-          <PenLine size={15} /><span>{s.name}</span><small>{s.archived ? "Archive" : s.plane}</small>
+        <button disabled={s.archived} aria-label={`Edit ${s.name}`} title={`Edit ${s.name} · ${supportLabel(e.project, s)}`} onClick={() => editSketch(s)}>
+          <PenLine size={15} /><span>{s.name}</span><small className="truncate max-w-24">{s.archived ? "Archive" : supportLabel(e.project, s)}</small>
         </button>
         {!s.archived && <IconButton icon={Layers3} title={`Extrude ${s.name}`} click={() => start(s)} />}
         {!s.archived && <IconButton icon={s.visible ? Eye : EyeOff} title={`${s.visible ? "Hide" : "Show"} ${s.name}`}
@@ -188,7 +190,7 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
     </div>
     {feature && source && solid && <div className="section feature-properties">
       <h3><Layers3 />Extrusion <small>New Body</small></h3>
-      <p>{source.name} · {source.plane}</p>
+      <p>{source.name} · {supportLabel(e.project, source)}</p>
       <p title={feature.profile}>Profile: {feature.profile.split(/[,|]/)[0]} · {feature.profile.split("|").length - 1} holes</p>
       <p>{feature.parameters.mode === "symmetric" ? "Symmetric" : `One-sided · ${feature.parameters.direction}`}</p>
       <p>Depth: {+(feature.parameters.depth / e.factor).toPrecision(9)} {e.units}</p>
@@ -266,7 +268,9 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close, start, editSketch }: FeatureActions & { editor: Editor; close: () => void }) {
+export function Inspector({ editor: e, close, start, editSketch, onFace }: FeatureActions & {
+  editor: Editor; close: () => void; onFace: () => void;
+}) {
   const [commands, toggle] = useState(false);
   return <>
     <div className="panel-head tabs">
@@ -275,7 +279,7 @@ export function Inspector({ editor: e, close, start, editSketch }: FeatureAction
       <IconButton title="Collapse inspector" icon={X} click={close} />
     </div>
     <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
-      <Inspection editor={e} />
+      <Inspection editor={e} onFace={onFace} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
         : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} />}
     </div>

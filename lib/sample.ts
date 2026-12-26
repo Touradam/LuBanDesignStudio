@@ -4,7 +4,7 @@ import { sourceFeatures } from "./features";
 export function blank(name = "Untitled design"): Document {
   const sources = { name, parts: [], sketches: [] };
   const project = { ...sources, features: sourceFeatures(sources) };
-  return { format: "luban/4", projectId: crypto.randomUUID(), revisions: [{ label: "New project", project }], index: 0 };
+  return { format: "luban/5", projectId: crypto.randomUUID(), revisions: [{ label: "New project", project }], index: 0 };
 }
 
 // The starter is built from exactly the same editable recipes as user geometry.

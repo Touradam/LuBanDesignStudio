@@ -17,7 +17,7 @@ const sketch: Sketch = { id: "s", name: "Mount", plane: "XZ", visible: true, arc
 test("v1 migration preserves every revision, component, placement, label and redo cursor", () => {
   const migrated = decode(JSON.stringify(legacy));
   assert.equal(migrated.index, 2);
-  assert.equal(migrated.format, "luban/4");
+  assert.equal(migrated.format, "luban/5");
   for (const [i, step] of migrated.revisions.entries()) {
     assert.deepEqual(step, doc.revisions[i]);
   }

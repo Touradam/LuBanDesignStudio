@@ -7,7 +7,7 @@ import type { Prism } from "../../lib/extrusion";
 import { extent } from "../../lib/extrusion";
 import type { Solid } from "../../lib/kernel";
 import { message } from "../../lib/model";
-import { frames, local, world } from "../../lib/sketch";
+import { frameOf, local, world } from "../../lib/sketch";
 import { GraphicsBoundary } from "../viewport";
 
 // Serial tail plus a short debounce. A superseded request cannot publish its
@@ -76,7 +76,7 @@ function Model({ solid, recipe }: { solid: Solid; recipe: Prism }) {
           if (!Array.isArray(child.material)) child.material.depthTest = false;
         }
       }}
-      args={[new Vector3(...frames[plane].normal).multiplyScalar(sign), origin,
+      args={[new Vector3(...frameOf(plane).normal).multiplyScalar(sign), origin,
         Math.abs(signed) / (both ? 2 : 1) + span * 0.14, 0xf46120, span * 0.09, span * 0.055]} />)}
     <OrbitControls makeDefault enableDamping={false} target={center} minDistance={span * 0.02} maxDistance={span * 50} />
   </>;

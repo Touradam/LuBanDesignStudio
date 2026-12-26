@@ -4,6 +4,7 @@ import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
 import { ownerOf, sourceId, type ExtrudeFeature } from "../lib/features";
 import { placedBounds } from "../lib/placement";
+import { EvaluatedScene } from "../lib/support";
 import { captureReference, resolveReference, type Reference } from "../lib/references";
 import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
@@ -31,7 +32,7 @@ export function useEditor() {
   const slot = useRef(new ProjectSlot());
   const [recovery, setRecovery] = useState<string | null>(null);
   const locked = useRef(false);
-  const [state, setState] = useState<State>({ doc: initial, scene: new Map() });
+  const [state, setState] = useState<State>({ doc: initial, scene: new EvaluatedScene() });
   const [preview, setPreview] = useState<State>();
   const [selected, setSelected] = useState("lid");
   const [mode, modeChange] = useState<Mode>("body");

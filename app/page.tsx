@@ -13,6 +13,8 @@ import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
 import type { ExtrudeFeature } from "../lib/features";
+import { resolveSupport, unsupported } from "../lib/support";
+import type { ViewMemory } from "../components/viewport";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
@@ -68,6 +70,20 @@ export default function Studio() {
   const help = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLDialogElement>(null);
   const [sketch, setSketch] = useState<Sketch>();
+  const camera = useRef<ViewMemory | null>(null);
+  const face = e.picks.length === 1 && e.picks[0].element.kind === "face" ? e.picks[0] : undefined;
+  function onFace() {
+    if (locked || !face) return;
+    try {
+      const { support } = resolveSupport(e.project, e.scene, face.ref, e.scene.attachments);
+      picker.current?.close();
+      editSketch({ id: crypto.randomUUID(), name: `Sketch ${e.project.sketches.length + 1}`,
+        plane: "UV", support, visible: true, archived: false, entities: [], constraints: [] });
+    } catch (error) {
+      picker.current?.close();
+      e.setError(error instanceof Error ? error.message : unsupported);
+    }
+  }
   const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: ExtrudeFeature }>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview;
@@ -145,7 +161,11 @@ export default function Studio() {
   }} />;
   if (sketch) return <SketchStudio editor={e} initial={sketch} close={finished => {
     setSketch(undefined);
-    if (finished) { setView("Perspective"); if (window.innerWidth <= 1000) { setLeft(false); setRight(false); } }
+    if (finished) {
+      if (sketch.plane !== "UV") setView("Perspective");
+      else e.select("");
+      if (window.innerWidth <= 1000) { setLeft(false); setRight(false); }
+    }
     else e.setError("");
   }} />;
   return <main onDragOver={event => { event.preventDefault(); if (!locked) setDrag(true); }}
@@ -197,7 +217,7 @@ export default function Studio() {
     <div className="workspace">
       {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} /></aside>}
       <section className="viewport" aria-label="Model viewport">
-        <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} />
+        <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} memory={camera} />
         <div className="rail">
           {!left && <IconButton icon={PanelLeft} title="Open explorer" click={() => panel("left")} />}
           <div className="segmented">
@@ -235,7 +255,7 @@ export default function Studio() {
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
-      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} /></aside>}
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} /></aside>}
     </div>
     <Timeline editor={e} />
     {e.error && <div className="notice" role="alert">{e.error}
@@ -244,7 +264,11 @@ export default function Studio() {
     {drag && <div className="drop" onDragLeave={() => setDrag(false)}>Drop a .luban project here</div>}
     <dialog ref={picker} aria-label="Select sketch plane">
       <div className="panel-head">Create Sketch<IconButton icon={X} title="Cancel" click={() => picker.current?.close()} /></div>
-      <div className="section"><p className="hint">Choose an origin plane. The camera will align to its normal.</p>
+      <div className="section">
+        {face && (face.ref?.type === "plane" && face.ref.producer.kind !== "Cylinder"
+          ? <Button variant="default" className="w-full mb-3" onClick={onFace}>Create Sketch on Face · {e.part?.name}</Button>
+          : <p className="issue">{unsupported}</p>)}
+        <p className="hint">Choose an origin plane. The camera will align to its normal.</p>
         <div className="plane-options">{planes.map((plane, i) => <button key={plane} onClick={() => {
           picker.current?.close();
           editSketch({ id: crypto.randomUUID(), name: `Sketch ${e.project.sketches.length + 1}`,

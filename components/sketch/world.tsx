@@ -2,20 +2,20 @@ import { memo, useLayoutEffect, useMemo } from "react";
 import { applyProps, Canvas, useThree } from "@react-three/fiber";
 import { OrthographicCamera, MathUtils } from "three";
 import { samples } from "../../lib/drawing";
-import { frames, world, type Plane, type Sketch, type XY } from "../../lib/sketch";
+import { frameOf, world, type Basis, type Sketch, type XY } from "../../lib/sketch";
 import type { Editor } from "../use-editor";
 
 // Batch display segments per sketch. Never use these buffers for topology.
-export const WorldSketch = memo(function WorldSketch({ sketch }: { sketch: Sketch }) {
+export const WorldSketch = memo(function WorldSketch({ sketch, plane }: { sketch: Sketch; plane: Basis }) {
   const batches = useMemo(() => {
     const edges: number[] = [], guides: number[] = [], points: number[] = [], distances: number[] = [];
     for (const e of sketch.entities) {
-      if (e.kind === "point") { points.push(...world(sketch.plane, e.at)); continue; }
+      if (e.kind === "point") { points.push(...world(plane, e.at)); continue; }
       const path = samples(e);
       let length = 0;
       for (let i = 1; i < path.length; i++) {
         const a = path[i - 1], b = path[i];
-        (e.construction ? guides : edges).push(...world(sketch.plane, a), ...world(sketch.plane, b));
+        (e.construction ? guides : edges).push(...world(plane, a), ...world(plane, b));
         if (e.construction) {
           distances.push(length);
           length += Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -24,7 +24,7 @@ export const WorldSketch = memo(function WorldSketch({ sketch }: { sketch: Sketc
       }
     }
     return [edges, guides, points, distances].map(data => new Float32Array(data));
-  }, [sketch]);
+  }, [sketch, plane]);
   const [edges, guides, points, distances] = batches;
   return <group>
     {!!edges.length && <lineSegments renderOrder={10}>
@@ -45,13 +45,13 @@ export const WorldSketch = memo(function WorldSketch({ sketch }: { sketch: Sketc
   </group>;
 });
 
-type Projection = { plane: Plane; center: XY; zoom: number };
+type Projection = { plane: Basis; center: XY; zoom: number };
 function Align({ plane, center, zoom }: Projection) {
   const { camera, invalidate, size } = useThree();
   useLayoutEffect(() => {
     if (!(camera instanceof OrthographicCamera)) return;
     camera.position.set(...world(plane, center, 180000));
-    camera.up.set(...frames[plane].v);
+    camera.up.set(...frameOf(plane).v);
     camera.lookAt(...world(plane, center));
     applyProps(camera, { zoom });
     camera.updateProjectionMatrix();
@@ -60,7 +60,7 @@ function Align({ plane, center, zoom }: Projection) {
   return null;
 }
 
-export const ProjectionLayer = memo(function ProjectionLayer({ editor, ...projection }: Projection & { editor: Editor }) {
+export const ProjectionLayer = memo(function ProjectionLayer({ editor, parent, ...projection }: Projection & { editor: Editor; parent?: string }) {
   return <div className="projection" aria-hidden>
     <Canvas orthographic frameloop="demand" camera={{ near: 0.1, far: 400000 }} gl={{ alpha: true }}>
       <Align {...projection} />
@@ -76,7 +76,7 @@ export const ProjectionLayer = memo(function ProjectionLayer({ editor, ...projec
             <bufferAttribute attach="attributes-normal" args={[solid.normals, 3]} />
             <bufferAttribute attach="index" args={[solid.indices, 1]} />
           </bufferGeometry>
-          <meshStandardMaterial color="#728599" />
+          <meshStandardMaterial color={p.id === parent ? "#39798c" : "#728599"} />
         </mesh>;
       })}
     </Canvas>

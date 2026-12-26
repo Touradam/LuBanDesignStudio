@@ -4,8 +4,9 @@ import { orderFeatures, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
 import type { Prism } from "./extrusion";
+import { EvaluatedScene, resolveSupport } from "./support";
 
-export type SceneData = Map<string, Solid>;
+export type SceneData = EvaluatedScene;
 export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
   const text = encode(doc);
   const scene = await engine.build(current(doc));
@@ -98,23 +99,42 @@ export class Geometry {
   }
 
   // During import, check boundary membership (including holes) in undo/redo
-  // snapshots too. Only the visited revision needs tessellation.
+  // snapshots too. Inactive revisions only build bodies needed by supports.
   async verifyHistory(doc: Document) {
     const generation = ++this.generation;
     for (const [index, revision] of doc.revisions.entries()) {
       if (index === doc.index) continue;
       try {
-        await this.recipes(revision.project, generation);
+        await this.evaluate(revision.project, generation, true);
         this.check(generation);
       } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
     }
   }
-  private async recipes(project: Project, generation: number) {
+  async build(project: Project): Promise<SceneData> {
+    return this.evaluate(project, ++this.generation, false);
+  }
+  private async evaluate(project: Project, generation: number, history: boolean) {
+    const scene = new EvaluatedScene();
     const jobs = new Map<string, Job>();
     const bodies = new Map(project.parts.map(p => [p.id, p]));
     const sketches = new Map(project.sketches.map(s => [s.id, s]));
+    const parents = new Set(project.sketches.flatMap(s => s.plane === "UV" ? [s.support.reference.body] : []));
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
+      if (f.kind === "sketch") {
+        const s = sketches.get(f.target);
+        if (s?.plane !== "UV") continue;
+        const ref = s.support.reference;
+        try {
+          // A face is an evaluation barrier: never resolve against a prior scene.
+          if (!scene.has(ref.body)) await this.flush(jobs, scene, generation);
+          this.check(generation);
+          scene.attachments.set(s.id, resolveSupport(project, scene, ref, scene.attachments, s.support));
+        } catch (err) {
+          throw Error(`${s.name} on ${bodies.get(ref.body)?.name ?? ref.body}: ${message(err)}`);
+        }
+        continue;
+      }
       if (f.kind !== "body" && f.kind !== "extrude") continue;
       const p = bodies.get(f.kind === "extrude" ? f.output : f.target);
       if (!p) throw Error(`Missing body for ${f.target}`);
@@ -126,21 +146,22 @@ export class Geometry {
           const items = analyzed.get(source.id) ?? await this.analyze(source.entities);
           this.check(generation);
           analyzed.set(source.id, items);
-          recipe = { kind: "Prism", parameters: f.parameters, plane: source.plane, region: resolveRegion(items, f.profile) };
+          recipe = { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region: resolveRegion(items, f.profile) };
         } catch (err) { throw Error(`${p.name}: ${message(err)}`); }
       } else {
         if (p.shape.kind === "Extrusion") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
       }
-      jobs.set(p.id, { recipe, name: p.name });
+      if (!history || parents.has(p.id)) jobs.set(p.id, { recipe, name: p.name });
     }
-    return jobs;
+    await this.flush(jobs, scene, generation);
+    this.check(generation);
+    return scene;
   }
-  async build(project: Project): Promise<SceneData> {
-    const generation = ++this.generation;
+  private async flush(jobs: Map<string, Job>, scene: SceneData, generation: number) {
+    if (!jobs.size) return;
     const missing = new Map<string, Job>();
     const entries = new Map<string, string>();
-    const jobs = await this.recipes(project, generation);
     this.check(generation);
     for (const [id, job] of jobs) {
       const key = JSON.stringify(job.recipe);
@@ -153,7 +174,7 @@ export class Geometry {
       if (results.length !== missing.size) throw Error("Incomplete CAD worker result.");
       [...missing.keys()].forEach((key, i) => this.cache.set(key, results[i]));
     }
-    const scene: SceneData = new Map();
+    jobs.clear();
     for (const [id, key] of entries) {
       const solid = this.cache.get(key)!;
       scene.set(id, solid);
@@ -168,6 +189,5 @@ export class Geometry {
       if (bytes > 96 * 1024 * 1024) this.cache.delete(key);
     }
     while (this.cache.size > 96) this.cache.delete(this.cache.keys().next().value!);
-    return scene;
   }
 }

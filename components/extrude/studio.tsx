@@ -4,7 +4,8 @@ import { extrusionSchema, type Extrusion, type Prism } from "../../lib/extrusion
 import { sourceId, type ExtrudeFeature } from "../../lib/features";
 import { zero, type Part } from "../../lib/model";
 import { extents } from "../../lib/placement";
-import type { Plane, Sketch } from "../../lib/sketch";
+import type { Basis, Sketch } from "../../lib/sketch";
+import { supportLabel } from "../../lib/support";
 import type { Editor } from "../use-editor";
 import { Button } from "../ui/button";
 import { Picker, format, holeCount, useRegions } from "./picker";
@@ -17,7 +18,8 @@ type Props = {
   close: (applied: boolean) => void;
 };
 const initialSettings: Extrusion = { depth: 20, mode: "one-sided", direction: "positive" };
-function orientation(plane: Plane, mode: Extrusion["mode"], reverse: boolean) {
+function orientation(plane: Basis, mode: Extrusion["mode"], reverse: boolean) {
+  if (typeof plane !== "string") return mode === "symmetric" ? "±N" : reverse ? "−N" : "+N";
   const sign = mode === "symmetric" ? "±" : reverse !== (plane === "XZ") ? "−" : "+";
   return sign + ({ XY: "Z", XZ: "Y", YZ: "X" })[plane];
 }
@@ -40,16 +42,17 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
   const items = result?.items ?? [];
   const region = selection ? items.find(r => r.ref === selection) : items.length === 1 ? items[0] : undefined;
   const depth = Number(value) === settings.depth / e.factor ? settings.depth : Number(value) * e.factor;
+  const plane = e.scene.basis(source);
   const recipe = useMemo((): Prism | undefined => {
     const parameters = extrusionSchema.safeParse({ depth, mode,
       direction: reverse && mode === "one-sided" ? "negative" : "positive" });
-    if (region && parameters.success) return { kind: "Prism", region, plane: source.plane, parameters: parameters.data };
-  }, [depth, mode, reverse, region, source.plane]);
+    if (region && parameters.success) return { kind: "Prism", region, plane, parameters: parameters.data };
+  }, [depth, mode, reverse, region, plane]);
   const preview = usePreview(recipe);
   const solid = preview?.solid;
   const error = result?.error || (region && !recipe ? "Enter a positive total depth from 0.001 to 10,000 mm." : "")
     || preview?.error || e.error;
-  const normal = orientation(source.plane, mode, reverse);
+  const normal = orientation(plane, mode, reverse);
   async function apply() {
     if (!recipe || !solid || !name.trim() || e.busy) return;
     const feature: ExtrudeFeature = { kind: "extrude", target: id, inputs: [`sketch:${source.id}`],
@@ -75,7 +78,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
     <div className="workspace" inert={e.busy}>
       <div className="extrusion-views">
         <section>
-          <div className="panel-head">Profile selection <small>{source.plane} plane</small></div>
+          <div className="panel-head">Profile selection <small className="truncate">{supportLabel(e.project, source)}</small></div>
           <Picker sketch={source} items={items} selected={region?.ref} select={pick} invalid={!!result?.error} />
         </section>
         <section>
@@ -94,7 +97,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
                 choose(sketch); e.setError("");
                 select(existing && sourceId(existing) === sketch.id ? existing.profile : undefined);
               }}>
-              {e.project.sketches.filter(s => !s.archived).map(s => <option key={s.id} value={s.id}>{s.name} · {s.plane}</option>)}
+              {e.project.sketches.filter(s => !s.archived).map(s => <option key={s.id} value={s.id}>{s.name} · {supportLabel(e.project, s)}</option>)}
             </select></label>
             {!!items.length && <label>Material region<select aria-label="Material region" className="control"
               value={region?.ref ?? ""} onChange={ev => pick(ev.target.value)}>

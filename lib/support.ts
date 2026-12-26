@@ -4,10 +4,26 @@ import type { Solid } from "./kernel";
 import { checkedFrame, placedFrame } from "./placement";
 import { resolveReference, type Reference } from "./references";
 import { supportSchema, type FaceSupport } from "./reference-schema";
-import { frames, local, projectPoint, vectorIn, type Frame, type XY } from "./sketch";
+import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
 
 export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame };
+export class EvaluatedScene extends Map<string, Solid> {
+  readonly attachments = new Map<string, Attachment>();
+  basis(sketch: Sketch): Basis {
+    if (sketch.plane !== "UV") return sketch.plane;
+    const resolved = this.attachments.get(sketch.id);
+    if (!resolved) throw Error(`${sketch.name}: unresolved supporting face.`);
+    return resolved.world;
+  }
+}
+export function supportLabel(project: Project, sketch: Sketch) {
+  if (sketch.plane !== "UV") return sketch.plane;
+  const ref = sketch.support.reference;
+  const name = project.parts.find(p => p.id === ref.body)?.name;
+  const role = ref.roles[0];
+  return `${name} · ${role.includes(":") ? `${role.split(":")[0]} wall` : role}`;
+}
 export const unsupported = "Sketching requires a planar face with a stable geometric reference. Select a plain box face, extrusion cap or straight wall.";
 
 // Always derive axes in the generating body's coordinates before placement.
@@ -33,7 +49,7 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   if (producer.kind === "Extrusion") {
     const sketch = project.sketches.find(s => s.id === producer.sketch);
     if (!sketch) throw Error("Missing source sketch.");
-    const basis = sourceFrames.get(sketch.id)?.world ?? frames[sketch.plane];
+    const basis = sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frames[sketch.plane];
     if (!basis) throw Error("Missing upstream sketch frame.");
     datum = basis;
     axis = new Vector3(...datum.normal);

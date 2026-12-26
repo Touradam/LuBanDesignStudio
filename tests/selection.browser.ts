@@ -48,6 +48,24 @@ export async function selection(browser: Browser, url: string, touch = false) {
     await page.getByText("6,000 mm²", { exact: true }).waitFor();
     await page.getByText("Role: Z+", { exact: true }).waitFor();
   }
+  const enter = performance.now();
+  if (touch) {
+    await page.getByRole("button", { name: "Create Sketch", exact: true }).tap();
+    await page.getByRole("dialog").getByRole("button", { name: /Create Sketch on Face/ }).tap();
+  } else await page.getByRole("button", { name: "Create Sketch on Face", exact: true }).click();
+  const outline = page.locator('[aria-label="Supporting face boundaries"] polyline');
+  await outline.nth(3).waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector("svg.sheet > circle")?.getAttribute("cx") !== "0");
+  console.log("Face sketch to four displayed edges including Playwright ms", Math.round(performance.now() - enter));
+  assert.equal(await outline.count(), 4);
+  assert.equal(await page.locator("[data-entity]").count(), 0);
+  await page.getByRole("button", { name: "Circle", exact: true }).click();
+  await page.getByLabel("Radius", { exact: true }).fill("10");
+  await page.getByRole("button", { name: "Add circle" }).click();
+  await page.locator(".ink.circle").waitFor();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector(".compass g:only-child")?.textContent === "TOP");
+  assert.equal(await camera.inputValue(), "Top");
   await mode.selectOption("edge");
   await pick(0, 30); await wait("1 selected");
   if (!touch) await page.getByText("100 mm", { exact: true }).waitFor();

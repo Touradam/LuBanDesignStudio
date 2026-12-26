@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { featureSchema, sourceFeatures, sourceId, sourceSchema, validateFeatures, type ExtrudeFeature } from "./features";
-import { identifier, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
+import { featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, validateFeatures, type ExtrudeFeature } from "./features";
+import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
 
 export const finishes = {
@@ -86,7 +86,7 @@ const legacySchema = z.strictObject({
 });
 const revision = z.strictObject({ label: name, project: projectSchema });
 const documentSchema = z.strictObject({
-  format: z.literal("luban/4"), projectId: id,
+  format: z.literal("luban/5"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
 }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
@@ -95,7 +95,8 @@ export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
 export const phaseTwoKey = "luban:document:2";
 export const constrainedKey = "luban:document:3";
-export const storageKey = "luban:document:4";
+export const extrusionKey = "luban:document:4";
+export const storageKey = "luban:document:5";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
@@ -105,15 +106,21 @@ const phaseTwo = z.strictObject({
 const phaseThree = phaseTwo.extend({
   format: z.literal("luban/3"),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
-    features: z.array(sourceSchema).max(115), sketches: z.array(sketchSchema).max(32),
+    features: z.array(sourceSchema).max(115), sketches: z.array(originSketch).max(32),
   }) })).min(1).max(historyLimit),
 });
 export function migrate(input: unknown): Document {
+  if (input && typeof input === "object" && "format" in input && input.format === "luban/4") {
+    const doc = documentSchema.parse({ ...input, format: "luban/5" });
+    if (doc.revisions.some(r => r.project.sketches.some(s => s.plane === "UV")))
+      throw Error("A luban/4 project cannot contain face attachments.");
+    return doc;
+  }
   if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
-    return documentSchema.parse({ ...phaseThree.parse(input), format: "luban/4" });
+    return documentSchema.parse({ ...phaseThree.parse(input), format: "luban/5" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return documentSchema.parse({ ...old, format: "luban/4",
+    return documentSchema.parse({ ...old, format: "luban/5",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -121,7 +128,7 @@ export function migrate(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return documentSchema.parse({
-    format: "luban/4", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/5", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -130,8 +137,8 @@ export function migrate(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (["luban/1", "luban/2", "luban/3"].includes(data?.format)) return migrate(data);
-  if (data?.format !== "luban/4") throw Error("Unsupported project version. Open a luban/1 through luban/4 document.");
+  if (["luban/1", "luban/2", "luban/3", "luban/4"].includes(data?.format)) return migrate(data);
+  if (data?.format !== "luban/5") throw Error("Unsupported project version. Open a luban/1 through luban/5 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
@@ -171,7 +178,7 @@ export function putSketch(project: Project, sketch: Sketch): Project {
     ...project,
     sketches: existing ? project.sketches.map(s => s.id === sketch.id ? sketch : s) : [...project.sketches, sketch],
     features: existing ? project.features : [...project.features,
-      { kind: "sketch", target: sketch.id, inputs: [`plane:${sketch.plane}`] }],
+      { kind: "sketch", target: sketch.id, inputs: [sketchInput(sketch)] }],
   });
 }
 // Numeric recipe fields are parameters, not a second set of copied values.

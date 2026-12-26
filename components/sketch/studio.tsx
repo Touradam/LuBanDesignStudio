@@ -14,6 +14,7 @@ import { shortcuts, useSketch } from "./use-sketch";
 import { DimensionEditor } from "./constraints";
 import { sourceId, type ExtrudeFeature } from "../../lib/features";
 import { Review } from "../extrude/review";
+import { resolveSupport, supportLabel } from "../../lib/support";
 
 const tools: Record<SketchTool, [string, LucideIcon, ...string[]]> = {
   select: ["Select", MousePointer2, "Select an entity. Shift-click to add to your selection."],
@@ -33,6 +34,9 @@ export default function SketchStudio({ editor: e, initial, close }: {
   editor: Editor; initial: Sketch; close: (finished: boolean) => void;
 }) {
   const s = useSketch(initial);
+  const [attachment] = useState(() => initial.plane === "UV"
+    ? e.scene.attachments.get(initial.id) ?? resolveSupport(e.project, e.scene, initial.support.reference,
+      e.scene.attachments, initial.support) : undefined);
   const [review, openReview] = useState(false);
   const dependent = e.project.features.filter((f): f is ExtrudeFeature =>
     f.kind === "extrude" && sourceId(f) === initial.id);
@@ -42,13 +46,13 @@ export default function SketchStudio({ editor: e, initial, close }: {
     if (s.placing || (s.pins.length && s.tool !== "polyline")) {
       s.warn("Complete the current operation or press Escape to discard the preview."); return;
     }
-    if (await e.saveSketch(s.sketch, existing ? "Edit sketch" : "Create sketch", true)) close(true);
+    if (await e.saveSketch(s.sketch, existing ? "Edit sketch" : "Create sketch", !attachment)) close(true);
   }
   const [title, , ...instructions] = tools[s.tool];
   return <main className="sketch-mode">
     <header>
       <PenLine size={21} color="#e65a19" /><strong>Sketch</strong>
-      <span className="plane-tag">{s.sketch.plane}</span>
+      <span className="plane-tag truncate max-w-[30vw]">{supportLabel(e.project, initial)}</span>
       <div className="divider" />
       <IconButton icon={Undo2} title="Undo sketch edit" disabled={!s.history.index || e.busy || s.busy} click={() => s.revise(-1)} />
       <IconButton icon={Redo2} title="Redo sketch edit" disabled={s.history.index === s.history.steps.length - 1 || e.busy || s.busy} click={() => s.revise(1)} />
@@ -78,7 +82,7 @@ export default function SketchStudio({ editor: e, initial, close }: {
             !s.analysis ? "Analysis pending" : !s.sketch.entities.length ? "Empty" :
             `${s.analysis.dof ? "Under-constrained" : "Fully constrained"} · ${s.analysis.dof} DoF${s.analysis.redundant.length ? ` · ${s.analysis.redundant.length} dependent` : ""}`}</span>
         </div>
-        <Board session={s} editor={e} />
+        <Board session={s} editor={e} attachment={attachment} />
       </div>
       {inspect && <SketchInspector session={s} editor={e} />}
     </div>

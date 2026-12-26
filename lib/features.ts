@@ -4,7 +4,7 @@ import { extrusionSchema } from "./extrusion";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
-const ref = z.string().regex(/^(plane|body|sketch):[a-zA-Z0-9_-]{1,64}$/);
+const ref = z.string().regex(/^(plane|body|sketch|extrude):[a-zA-Z0-9_-]{1,64}$/);
 export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
 });
@@ -40,16 +40,36 @@ export function orderFeatures(features: Feature[]): Feature[] {
   return ordered;
 }
 
-type Sources = { parts: { id: string; shape: { kind: string }; name: string }[]; sketches: Sketch[] };
+type Sources = { parts: { id: string; shape: { kind: string }; name: string; group: string }[]; sketches: Sketch[] };
+export function sketchInput(s: Sketch) {
+  if (s.plane !== "UV") return `plane:${s.plane}`;
+  const { body, producer } = s.support.reference;
+  return producer.kind === "Extrusion" ? `extrude:${producer.feature}` : `body:${body}`;
+}
 export function sourceFeatures({ parts, sketches }: Sources): Feature[] {
   return [
     ...planes.map(target => ({ kind: "plane" as const, target, inputs: [] })),
     ...parts.filter(p => p.shape.kind !== "Extrusion").map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
-    ...sketches.map(s => ({ kind: "sketch" as const, target: s.id, inputs: [`plane:${s.plane}`] })),
+    ...sketches.map(s => ({ kind: "sketch" as const, target: s.id, inputs: [sketchInput(s)] })),
   ];
 }
 export function validateFeatures(project: Sources & { features: Feature[] }) {
   const required = new Map(sourceFeatures(project).map(f => [featureId(f), f]));
+  for (const s of project.sketches) {
+    if (s.plane !== "UV") continue;
+    const { body, producer } = s.support.reference;
+    const p = project.parts.find(part => part.id === body);
+    if (!p) throw Error(`${s.name}: missing parent body ${body}.`);
+    if (p.group === "Archive") throw Error(`${s.name} requires ${p.name}. Hide the parent instead of archiving it.`);
+    if (p.shape.kind !== producer.kind) throw Error(`${s.name}: ${p.name} changed support type.`);
+    if (producer.kind === "Extrusion") {
+      const f = ownerOf(project.features, body);
+      if (!f || f.target !== producer.feature || sourceId(f) !== producer.sketch)
+        throw Error(`${s.name}: missing source extrusion ${producer.feature} on ${p.name}.`);
+      if (f.profile !== producer.profile)
+        throw Error(`${s.name}: supporting profile of ${p.name} changed. Restore the original edges and holes or cancel.`);
+    }
+  }
   const ordered = orderFeatures(project.features);
   const outputs = new Map(project.parts.filter(p => p.shape.kind === "Extrusion").map(p => [p.id, p]));
   if (ordered.length !== required.size + outputs.size) throw Error("Missing or extra modeling feature.");
