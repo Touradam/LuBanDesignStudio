@@ -7,27 +7,12 @@ import { evaluate } from "../lib/parameters/graph";
 import { blank } from "../lib/sample";
 import { Enclosure } from "./enclosure.fixture";
 import { evaluator } from "./finish.fixture";
+import { attach, independent, mm } from "./parametric-enclosure.fixture";
 
-const independent = {
-  EnclosureWidth: 120, EnclosureDepth: 80, BaseHeight: 32, WallThickness: 3, FloorThickness: 3,
-  LidThickness: 3, ExternalRadius: 5, BossDiameter: 8, MountingHoleDiameter: 3,
-};
-const formulas = {
-  CavityWidth: "EnclosureWidth - 2 * WallThickness", CavityDepth: "EnclosureDepth - 2 * WallThickness",
-  PocketDepth: "BaseHeight - FloorThickness", InternalRadius: "ExternalRadius - WallThickness",
-  LidWidth: "EnclosureWidth", LidDepth: "EnclosureDepth", LidRadius: "ExternalRadius",
-  AssembledHeight: "BaseHeight + LidThickness",
-};
 const expected = {
   ...independent, CavityWidth: 114, CavityDepth: 74, PocketDepth: 29, InternalRadius: 2,
   LidWidth: 120, LidDepth: 80, LidRadius: 5, AssembledHeight: 35,
 };
-const mm = (value: number) => ({ kind: "input", value, unit: "mm" } as const);
-const fields = (name: string) => ({ id: `id_${name}`, name, dimension: "length" as const, description: `Enclosure: ${name}` });
-const attach = (doc: Document) => commitParameters(doc, "Design intent", { create: [
-  ...Object.entries(independent).map(([name, value]) => ({ ...fields(name), definition: mm(value) })),
-  ...Object.entries(formulas).map(([name, definition]) => ({ ...fields(name), definition })),
-] });
 const baseline = attach(blank());
 function verify(doc: Document, changes: Partial<typeof expected> = {}) {
   const result = evaluate(current(doc).parameters);
