@@ -20,6 +20,7 @@ export interface Solid {
   bounds: BoundingBox;
   profileArea?: number;
   changes?: Change[];
+  turns?: BodyChange[];
   pairs?: BodyChange[];
   finishes?: FinishChange[];
   finishFaces?: number[];
@@ -141,7 +142,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
   if (!chain.steps.length || chain.steps.length > stepLimit || roots.length > chain.steps.length + 1)
     throw Error("Invalid feature count.");
   type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
-    pairs: BodyChange[]; finishes?: FinishChange[]; area?: number };
+    pairs: BodyChange[]; turns?: BodyChange[]; finishes?: FinishChange[]; area?: number };
   const states = new Map<string, State>();
   function state(id: string) {
     const value = states.get(id);
@@ -168,6 +169,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       const solid = readSolid(k, next.handle, undefined, undefined, settings, timing);
       solid.profileArea = next.area;
       solid.changes = next.changes;
+      solid.turns = next.turns;
       solid.pairs = next.pairs;
       solid.finishes = next.finishes;
       solid.topology.state = "parameters" in step ? step.target : id;
@@ -209,6 +211,15 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
         return finish({ ...upstream, handle: history.result, value: change.after, roles: next,
           pairs: [...upstream.pairs, change] }, transformed.handle, material, intersection);
       }
+      if ("axis" in step) return turn(k, step, (tool, _, swept) => {
+        const start = timing && performance.now();
+        const { history, change, material } = booleanResult(k, stock, tool, step.operation,
+          step.target, before, last && !!chain.preview);
+        if (timing) timing.boolean += performance.now() - start!;
+        const next = evolveFaces(k, history, stock, tool, roles, swept, step.target);
+        return finish({ ...upstream, handle: history.result, value: change.after, roles: next,
+          turns: [...upstream.turns ?? [], change] }, tool, material);
+      });
       let parameters: Extrusion;
       if (step.parameters.mode === "through") {
         if (step.operation !== "cut") throw Error("Through All is only available for cuts.");

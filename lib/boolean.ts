@@ -8,8 +8,10 @@ import type { FinishStep } from "./finish-kernel";
 
 export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region"> & { input?: string };
 export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
-export type Action = Step | PairStep | FinishStep;
-export const actionId = (s: Action) => `${"tool" in s ? "combine" : "edges" in s ? "finish" : "modify"}:${s.target}`;
+export type TurnStep = Revolution & Pick<Step, "operation" | "target"> & { input: string };
+export type Action = Step | PairStep | FinishStep | TurnStep;
+export const actionId = (s: Action) =>
+  `${"tool" in s ? "combine" : "edges" in s ? "finish" : "axis" in s ? "turn" : "modify"}:${s.target}`;
 export type Base = Shape | Prism | Revolution;
 export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];
   steps: Action[]; preview?: boolean };

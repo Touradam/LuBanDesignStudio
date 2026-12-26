@@ -5,7 +5,7 @@ import { adapter } from "../lib/kernel";
 import { regions } from "../lib/regions";
 import type { Revolution } from "../lib/revolve";
 import { tau, type Entity, type XY } from "../lib/sketch";
-import { circle, polygon } from "./profiles.fixture";
+import { cap, circle, polygon } from "./profiles.fixture";
 
 let k: OcctKernel;
 before(async () => { k = await OcctKernel.init(); });
@@ -49,4 +49,38 @@ test("Revolve reverse and symmetric extents, invalid axes, profiles and angles",
     assert.throws(() => kernel.build(recipe(edges)), /crosses/);
   for (const points of [[[0, 0], [2, 0], [1, 0]], [[0, 0], [2, 2], [0, 2], [2, 0]]] as XY[][])
     assert.throws(() => kernel.build(recipe(polygon(points))));
+});
+
+test("trimmed arc, hole and offset oblique axis retain their analytic geometry in all sketch planes", () => {
+  const kernel = adapter(k);
+  const horizontal: Revolution["axis"] = [[0, 0], [1, 0]];
+  for (const plane of ["XY", "YZ", "XZ"] as const) {
+    const sphere = kernel.build({ ...recipe(cap), plane, axis: horizontal });
+    close(sphere.volume, 4 / 3 * pi * 1000);
+    assert.equal(sphere.topology.face[0].type, "sphere");
+    assert.throws(() => kernel.build({ ...recipe(cap), plane, axis: [[0, 9], [1, 9]] }), /crosses/);
+    const profile = [...polygon([[0, 5], [40, 5], [40, 20], [0, 20]]), circle("bore", [20, 12], 3)];
+    const hollow = kernel.build({ ...recipe(profile), plane, axis: horizontal });
+    close(hollow.volume, 40 * pi * (400 - 25) - 2 * pi ** 2 * 12 * 9);
+    assert.equal(hollow.topology.face.find(f => f.role === "inner:circle:bore")?.type, "torus");
+    const ring = kernel.build({ ...recipe([circle("disk", [20, 0], 3)]), plane,
+      axis: [[3, 3], [7, 7]], direction: "symmetric" });
+    close(ring.volume, 2 * pi ** 2 * Math.sqrt(200) * 9);
+  }
+});
+
+test("revolved tools generate exact preview material and survive ordered Boolean replay", () => {
+  const base = recipe(rect(0, 50));
+  const join = { ...recipe(polygon([[18, 5], [25, 5], [25, 10], [18, 10]])),
+    input: "revolve:base", target: "flange", operation: "join" as const };
+  const cut = { ...recipe(polygon([[18, 20], [22, 20], [22, 23], [18, 23]])),
+    input: "turn:flange", target: "groove", operation: "cut" as const };
+  const kernel = adapter(k);
+  const solid = kernel.build({ kind: "Chain", root: join.input, base, steps: [join, cut], preview: true });
+  assert.ok(solid.delta?.indices.length && solid.original?.indices.length);
+  close(solid.turns![0].after, 21125 * pi);
+  close(solid.turns![1].overlap, 228 * pi);
+  close(solid.volume, 20897 * pi);
+  assert.equal(solid.topology.face.find(f => f.role === "op:groove:outer:line:p3")?.radius, 18);
+  assert.equal(k.shapeCount, 0);
 });
