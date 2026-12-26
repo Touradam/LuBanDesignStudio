@@ -13,6 +13,7 @@ const linearDirection = z.strictObject({
 });
 const mirror = z.strictObject({
   kind: z.literal("mirror"), plane: z.union([z.enum(["XY", "XZ", "YZ"]), referenceSchema]),
+  offset: z.number().min(-10000).max(10000).optional(),
 });
 const linear = linearDirection.extend({ kind: z.literal("linear"), second: linearDirection.optional() });
 const circular = z.strictObject({ kind: z.literal("circular"), axis, count, reverse: z.boolean(),
@@ -80,11 +81,12 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
   }
   const { point, direction } = typeof spec.plane === "string"
     ? { point: new Vector3(), direction: new Vector3(...axes[normal[spec.plane]]) } : resolve(spec.plane, "plane");
-  const { x, y, z } = direction.clone().normalize();
+  const unit = direction.clone().normalize();
+  const { x, y, z } = unit;
   const reflection = new Matrix4().set(
     1 - 2*x*x, -2*x*y, -2*x*z, 0,
     -2*y*x, 1 - 2*y*y, -2*y*z, 0,
     -2*z*x, -2*z*y, 1 - 2*z*z, 0,
     0, 0, 0, 1);
-  return [instance("1", about(point, reflection))];
+  return [instance("1", about(point.clone().addScaledVector(unit, spec.offset ?? 0), reflection))];
 }

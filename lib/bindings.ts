@@ -36,9 +36,13 @@ export function consumers(project: Project) {
     } else if (f.kind === "revolve" || f.kind === "turn") {
       const name = f.kind === "revolve" ? project.parts.find(p => p.id === f.output)?.name : f.name;
       items.push({ target: featureId(f), label: `${name} · revolve angle`, dimension: "angle", value: f.parameters.angle });
-    } else if (f.kind === "pattern" && f.spec.kind !== "mirror") {
+    } else if (f.kind === "pattern") {
       const add = (key: string, dimension: Consumer["dimension"], value: number) =>
         items.push({ target: `${featureId(f)}:${key}`, label: `${f.name} · ${key}`, dimension, value });
+      if (f.spec.kind === "mirror") {
+        add("offset", "length", f.spec.offset ?? 0);
+        continue;
+      }
       add("count", "scalar", f.spec.count);
       if (f.spec.kind === "circular") add("angle", "angle", f.spec.angle);
       else {
@@ -94,7 +98,7 @@ function substitutions(project: Project, editing: boolean) {
     if (!editing) throw Error(`${item.label} is linked. Edit or unlink it in Parameters.`);
     if (/^(revolve|turn):/.test(target) && !(value > 0 && value <= 2 * Math.PI))
       throw Error(`${item.label}: use an angle above 0° and at most 360°.`);
-    if (item.dimension === "length" && !target.startsWith("sketch:") && (value < 0.001 || value > 10000))
+    if (item.dimension === "length" && !/^(sketch|pattern):/.test(target) && (value < 0.001 || value > 10000))
       throw Error(`${item.label}: use a value from 0.001 to 10000 mm.`);
     updates.set(target, value);
   }

@@ -18,6 +18,7 @@ import { GraphicsBoundary } from "./viewport";
 
 const names = { mirror: "Mirror", linear: "Linear Pattern", circular: "Circular Pattern" };
 const fields = {
+  offset: ["Plane offset", "length"],
   count: ["Instance count", "scalar"], spacing: ["Spacing", "length"], rows: ["Row count", "scalar"],
   pitch: ["Row spacing", "length"], angle: ["Total angle", "angle"],
 } as const;
@@ -90,6 +91,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
   const [reverse, setReverse] = useState(!!s && "reverse" in s && s.reverse);
   const [back, setBack] = useState(second?.reverse ?? false);
   const [values, enter] = useState<Record<Key, string>>({
+    offset: String((s?.kind === "mirror" ? s.offset ?? 0 : 0) / e.factor),
     count: String(s && "count" in s ? s.count : 4), spacing: String((s?.kind === "linear" ? s.spacing : 75) / e.factor),
     angle: String(s?.kind === "circular" ? s.angle * 180 / Math.PI : 360),
     rows: String(second?.count ?? 2), pitch: String((second?.spacing ?? 60) / e.factor),
@@ -126,7 +128,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
         const v = Number(values[key]);
         return dimension === "angle" ? v * Math.PI / 180 : dimension === "length" ? v * e.factor : v;
       };
-      const spec: PatternSpec = patternSchema.parse(kind === "mirror" ? { kind, plane: refs.get(plane) ?? plane }
+      const spec: PatternSpec = patternSchema.parse(kind === "mirror" ? { kind, plane: refs.get(plane) ?? plane, offset: read("offset") }
         : { kind, count: read("count"), axis: refs.get(axis) ?? axis, reverse,
           ...kind === "circular" ? { angle: read("angle") } : { spacing: read("spacing"), ...(rect && {
             second: { axis: refs.get(cross) ?? cross, count: read("rows"), spacing: read("pitch"), reverse: back },
@@ -205,6 +207,8 @@ export default function PatternStudio({ editor: e, existing, close }: {
             </select></label>
             {kind === "mirror" ? <>
               {reference("Mirror plane", plane, setPlane)}
+              {field("offset")}
+              <p className="hint mb-3">Positive offsets follow the face normal or positive world axis.</p>
               {!tool && <label>Result<select className="control" disabled={!!existing} value={join ? "join" : "copies"}
                 onChange={ev => setJoin(ev.target.value === "join")}>
                 <option value="copies">Independent body</option><option value="join">Join to source</option>

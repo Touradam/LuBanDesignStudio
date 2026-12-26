@@ -163,3 +163,22 @@ test("Historical datum, deterministic body IDs, downstream finishing and guarded
   assert.deepEqual(decode(encode(doc).replace("luban/12", "luban/11")), doc);
   engine.dispose();
 });
+
+test("Signed mirror offset binds a length, not an angle, and preserves slot identity", async () => {
+  const engine = evaluator(k);
+  const doc = commitParameters(commit(blank(), "Stock", assembly(part("A", box(40,20,10)))), "Datum", { create: [
+    { id: "x", name: "Offset", dimension: "length", definition: { kind: "input", value: -30, unit: "mm" } },
+    { id: "a", name: "Angle", dimension: "angle", definition: { kind: "input", value: 30, unit: "deg" } },
+  ] });
+  const mirror = (parameter: string) => putPattern(current(doc), { kind: "pattern", target: "reflect",
+    operation: "copies", seed: "A", spec: { kind: "mirror", plane: "YZ" }, inputs: [], name: "Mirror" },
+  [{ target: "pattern:reflect:offset", parameter }]);
+  assert.throws(() => mirror("a"));
+  const p = mirror("x");
+  near((await engine.build(p)).get("inst_reflect_1")!.bounds.xmax, -40);
+  const next = commitParameters(commit(doc, "Mirror", p), "Move", { edit: [
+    { id: "x", definition: { kind: "input", value: 40, unit: "mm" } },
+  ] });
+  near((await engine.build(current(next))).get("inst_reflect_1")!.bounds.xmax, 100);
+  engine.dispose();
+});

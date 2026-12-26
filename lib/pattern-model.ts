@@ -30,7 +30,10 @@ export function syncInstances(project: Project): Project {
 export function setPatternValues(f: Pattern, values: Map<string, number>): Pattern {
   const read = (key: string, fallback: number) => values.get(`${featureId(f)}:${key}`) ?? fallback;
   const s = f.spec;
-  if (s.kind === "mirror") return f;
+  if (s.kind === "mirror") {
+    const offset = values.get(`${featureId(f)}:offset`);
+    return offset === undefined ? f : { ...f, spec: patternSchema.parse({ ...s, offset }) };
+  }
   const count = read("count", s.count);
   const spec = s.kind === "circular" ? { ...s, count, angle: read("angle", s.angle) }
     : { ...s, count, spacing: read("spacing", s.spacing), ...(s.second && {
