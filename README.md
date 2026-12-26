@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.6A: single-user parametric CAD with associative planar sketches, named expressions, New Body, Join and Cut by extrusion or revolution, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.6B: single-user parametric CAD with associative planar sketches, named expressions, extrusion, revolution, Mirror, Linear Pattern, Circular Pattern, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -82,6 +82,18 @@ Face sketches suggest their support as target. Origin sketches with several bodi
 
 The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
 
+## Mirror and pattern
+
+Open **Patterns** beside Revolve. Select a whole solid for separate associative bodies, or choose an extrusion/revolution Join or Cut under **Generating features** to repeat its tool on the original target. Use **Body history** to edit the result. The seed and output mode are pinned when applied.
+
+- **Mirror** across XY, XZ, YZ or an unambiguous planar face. Offset the plane along the positive world axis or face normal. A body mirror may join the source if the result is a single solid with added volume.
+- **Linear Pattern** uses world axes or straight edges. Enable **Second direction** for perpendicular rows. Spacing is the distance between neighbors, not the total span.
+- **Circular Pattern** uses a world axis, straight edge or cylindrical face. Eight instances at 360° use 45° steps. Five at 180° use 45° steps including both endpoints.
+
+Counts include the seed, with 2 to 64 instances per pattern including all rows. Bind whole scalar counts, length spacings and offsets, or an angle in **Parameters** or the tool. Unlink to retain the current value. Inspect the full preview, then Apply or Cancel. If an edit invalidates a dependent edge or removes its instance, adjust the dependent operation first.
+
+Run `node --import tsx tests/patterns.bench.ts --export` once to create `LuBan-Mounting-Flange-V1.luban` and `LuBan-Mounting-Plate-V1.luban` under `Archive/phase26b/`. Omit `--export` to rerun measurements without writing examples. With both examples present and the server running, `node --import tsx tests/patterns.browser.ts 3000` checks desktop and tablet workflows.
+
 ## Revolve a profile
 
 1. Create an XY sketch. Draw a **Center rectangle** at X = 15, Y = 20 with width 10 and height 40 mm. Finish the sketch.
@@ -116,7 +128,7 @@ The [parametric enclosure V2 examination](docs/phase-2.5f-enclosure-validation.m
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/11` stores named parameters, CAD links, editable recipes, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/10` migrate without inferred bindings. V9 retains its parameter definitions and V10 retains its CAD links. Earlier browser slots remain intact. **Older releases cannot open v11 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v11 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/12` stores named parameters, CAD links, editable recipes, pattern sources and slots, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/11` migrate without inferred bindings or patterns. Earlier browser slots remain intact. **Older releases cannot open v12 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v12 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
