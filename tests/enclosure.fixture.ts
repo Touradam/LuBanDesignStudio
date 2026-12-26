@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import type { Constraint } from "../lib/constraint-schema";
+import { latestState } from "../lib/features";
+import type { Geometry } from "../lib/geometry";
+import { commit, current, putExtrusion, putModification, putSketch, zero } from "../lib/model";
+import { captureReference } from "../lib/references";
+import { regions } from "../lib/regions";
+import { automatic } from "../lib/relations";
+import { blank } from "../lib/sample";
+import type { Entity, XY } from "../lib/sketch";
+import { solve } from "../lib/solver";
+import { resolveSupport } from "../lib/support";
+import { polygon } from "./profiles.fixture";
+
+export const product = "Lu Ban Electronic Enclosure V1";
+
+function constrained(entities: Entity[], constraints: Constraint[]) {
+  const solved = solve(entities, constraints);
+  assert.equal(solved.dof, 0);
+  return { entities: solved.entities, constraints };
+}
+
+function rectangle(w: number, h: number, center: XY = [0, 0]) {
+  const [x, y] = center, a = w / 2, b = h / 2;
+  const edges = polygon([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]]);
+  return constrained(edges, [
+    ...automatic("center", edges, center),
+    { version: 1, id: "width", type: "length", refs: [{ entity: "p0" }], value: w, label: [x, y - b - 7] },
+    { version: 1, id: "depth", type: "length", refs: [{ entity: "p1" }], value: h, label: [x + a + 7, y] },
+  ]);
+}
+
+// One revision per solid operation. Bind each support against the real
+// preceding B-rep, never an index in the finished display.
+export class Enclosure {
+  doc = blank(product);
+  constructor(readonly engine: Geometry) {}
+  get project() { return current(this.doc); }
+
+  private async profile(id: string, name: string, drawing: ReturnType<typeof constrained>, body: string, role?: string) {
+    const data = { id, name, visible: true, archived: false, ...drawing };
+    if (!role) return putSketch(this.project, { ...data, plane: "XY" });
+    const scene = await this.engine.build(this.project);
+    const t = scene.get(body)!.topology;
+    const matches = t.face.filter(f => f.role === role);
+    assert.equal(matches.length, 1, `${name} requires one ${role} on ${body}`);
+    const ref = captureReference(this.project, body, t, matches[0]);
+    const { support } = resolveSupport(this.project, scene, ref, scene.attachments);
+    return putSketch(this.project, { ...data, plane: "UV", support });
+  }
+
+  private async plate(body: "base" | "lid", depth: number, role?: string) {
+    const drawing = rectangle(120, 80);
+    const name = `Enclosure ${body}`;
+    const p = await this.profile(`${body}Plan`, `${name} outline`, drawing, "base", role);
+    this.doc = commit(this.doc, name, putExtrusion(p, {
+      kind: "extrude", target: `${body}Pad`, output: body, inputs: [`sketch:${body}Plan`],
+      profile: regions(drawing.entities)[0].ref, parameters: { mode: "one-sided", depth, direction: "positive" },
+    }, { id: body, name, visible: true, group: "Housing", material: body === "base" ? "ABS" : "Graphite",
+      position: zero, rotation: zero, shape: { kind: "Extrusion" } }));
+  }
+
+  private async modify(id: string, name: string, role: string, drawing: ReturnType<typeof constrained>,
+    depth: number | "through" | { join: number }, body = "base") {
+    const p = await this.profile(`${id}Plan`, `${name} profile`, drawing, body, role);
+    const inputs: [string, string] = [`sketch:${id}Plan`, latestState(p.features, body)];
+    const step = { kind: "modify" as const, body, target: id, name, inputs, profile: regions(drawing.entities)[0].ref };
+    this.doc = commit(this.doc, name, putModification(p, typeof depth === "object"
+      ? { ...step, operation: "join", parameters: { mode: "one-sided", depth: depth.join, direction: "positive" } }
+      : { ...step, operation: "cut", parameters: depth === "through" ? { mode: "through", direction: "negative" }
+        : { mode: "one-sided", depth, direction: "negative" } }));
+  }
+
+  async base() {
+    await this.plate("base", 32);
+    await this.modify("cavity", "Electronics cavity", "end", rectangle(114, 74), 29);
+  }
+}
