@@ -67,6 +67,11 @@ export function finishSolid(k: OcctKernel, stock: ShapeHandle, roles: Map<number
       if (!("radius" in surface) || Math.abs(surface.radius - size) > Math.max(1e-7, size * 1e-9))
         throw Error("Unexpected generated radius. Check local curvature.");
     }
+    if (round && type === "torus") {
+      const surface = k.surfaceData(face);
+      if (surface.kind !== "torus" || Math.abs(surface.minorRadius - size) > Math.max(1e-7, size * 1e-9))
+        throw Error("Unexpected shoulder fillet radius. Check local curvature.");
+    }
     return type;
   });
   if (timing) timing.finishing = (timing.finishing ?? 0) + performance.now() - resolved!;

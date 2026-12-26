@@ -6,6 +6,7 @@ import type { Vector } from "./model";
 export type Face = {
   kind: "face"; id: number; type: string; area: number; centroid: Vector; bounds: BoundingBox;
   normal?: Vector; point?: Vector; radius?: number; boundaries: number; role?: string;
+  majorRadius?: number; minorRadius?: number;
   edges: number[]; adjacent: number[]; offset: number; count: number;
 };
 export type Edge = {
@@ -79,7 +80,7 @@ export function extractTopology(k: OcctKernel, shape: ShapeHandle, mesh: Mesh): 
   });
   const face = faces.map((f, id): Face => {
     const type = k.surfaceType(f), area = k.getSurfaceArea(f);
-    const surface = type === "cylinder" || type === "sphere" ? k.surfaceData(f) : undefined;
+    const surface = type === "cylinder" || type === "sphere" || type === "torus" ? k.surfaceData(f) : undefined;
     const edges = k.subShapesIndexed(shape, f, "edge");
     const adjacent = [...new Set(edges.flatMap(i => edge[i].faces))].filter(i => i !== id);
     const bounds = k.getBoundingBox(f, { precise: true, useTriangulation: false });
@@ -88,6 +89,7 @@ export function extractTopology(k: OcctKernel, shape: ShapeHandle, mesh: Mesh): 
     return { kind: "face", id, type, area, bounds, edges, adjacent, ...groups.get(id)!,
       ...location(k, f, type), centroid: xyz(k.getSurfaceCenterOfMass(f)),
       boundaries: k.subShapesIndexed(shape, f, "wire").length,
+      ...(surface?.kind === "torus" && { majorRadius: surface.majorRadius, minorRadius: surface.minorRadius }),
       ...(surface && "radius" in surface && { radius: surface.radius }) };
   });
   return { face, edge, vertex, lines: wire.points };

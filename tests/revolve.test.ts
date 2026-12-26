@@ -32,6 +32,10 @@ for (const [name, input, expected, types, width, height] of [
     close(b.xmax - b.xmin, width);
     close(b.ymax - b.ymin, height);
     assert.deepEqual(topology.face.map(f => f.type).sort(), types);
+    if (name === "torus") {
+      close(topology.face[0].majorRadius!, 30);
+      close(topology.face[0].minorRadius!, 5);
+    }
     assert.ok(topology.face.every(f => f.role && f.area > 0));
     assert.equal(k.shapeCount, 0);
   });
