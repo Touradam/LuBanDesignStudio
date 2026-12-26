@@ -1,3 +1,4 @@
+import { revolution } from "./revolve";
 import type { Recipe, Solid } from "./kernel";
 import { current, encode, message, type Document, type Project } from "./model";
 import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./features";
@@ -78,7 +79,8 @@ export class Geometry {
     const generation = ++this.generation;
     const last = recipe.kind === "Chain" ? recipe.steps.at(-1) : undefined;
     const name = upstream ? "Upstream body" : last && "edges" in last ? "Finish preview"
-      : last && "tool" in last ? "Combine preview" : "Extrusion preview";
+      : last && "tool" in last ? "Combine preview"
+      : recipe.kind === "Revolution" || last && "axis" in last ? "Revolve preview" : "Extrusion preview";
     const [solid] = await this.backend.build([{ recipe: recipe.kind === "Chain" && !upstream
       ? { ...recipe, preview: true } : recipe, name }]);
     this.check(generation);
@@ -126,7 +128,7 @@ export class Geometry {
     const states = new Map<string, Solid>();
     const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
-    for (const tip of tips.values()) if (!history || /^(modify|combine|finish):/.test(tip)) required.add(tip);
+    for (const tip of tips.values()) if (!history || /^(modify|combine|finish|revolve|turn):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
       if (f.kind === "sketch") {
@@ -148,8 +150,8 @@ export class Geometry {
         }
         continue;
       }
-      if (f.kind !== "body" && f.kind !== "extrude" && !("body" in f)) continue;
-      const p = bodies.get(f.kind === "extrude" ? f.output : "body" in f ? f.body : f.target);
+      if (f.kind !== "body" && !("output" in f) && !("body" in f)) continue;
+      const p = bodies.get("output" in f ? f.output : "body" in f ? f.body : f.target);
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
       const name = "name" in f ? `${p.name} / ${f.name}` : p.name;
@@ -159,20 +161,22 @@ export class Geometry {
         const tool = bodies.get(f.tool);
         if (!tool) throw Error(`${name}: missing tool body.`);
         recipe = scene.combine(p, tool, f);
-      } else if (f.kind === "extrude" || f.kind === "modify") {
+      } else if ("profile" in f) {
         try {
           const source = sketches.get(sourceId(f));
-          if (!source || source.archived || (f.kind === "extrude" && p.shape.kind !== "Extrusion"))
-            throw Error("Invalid extrusion dependency.");
+          if (!source || source.archived || ("output" in f &&
+            p.shape.kind !== (f.kind === "extrude" ? "Extrusion" : "Revolution")))
+            throw Error("Invalid profile dependency.");
           const items = analyzed.get(source.id) ?? await this.analyze(source.entities);
           this.check(generation);
           analyzed.set(source.id, items);
           const region = resolveRegion(items, f.profile);
-          recipe = f.kind === "modify" ? scene.extend(p, source, region, f)
+          recipe = "body" in f ? scene.extend(p, source, region, f)
+            : f.kind === "revolve" ? revolution(scene.basis(source), source, region, f.parameters)
             : { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region };
         } catch (err) { throw Error(`${name}: ${message(err)}`); }
       } else {
-        if (p.shape.kind === "Extrusion") throw Error(`Missing feature for ${p.name}.`);
+        if (p.shape.kind === "Extrusion" || p.shape.kind === "Revolution") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
       }
       const state = featureId(f);

@@ -10,9 +10,9 @@ export type Resolution = { status: "resolved"; element: Element } |
 function producer(project: Project, body: string): Reference["producer"] | undefined {
   const p = project.parts.find(p => p.id === body);
   if (!p) return;
-  if (p.shape.kind !== "Extrusion") return { kind: p.shape.kind };
+  if (p.shape.kind !== "Extrusion" && p.shape.kind !== "Revolution") return { kind: p.shape.kind };
   const feature = ownerOf(project.features, body);
-  if (feature) return { kind: "Extrusion", feature: feature.target, sketch: sourceId(feature), profile: feature.profile };
+  if (feature) return { kind: p.shape.kind, feature: feature.target, sketch: sourceId(feature), profile: feature.profile };
 }
 
 function roles(t: Topology, e: Element) {
@@ -26,9 +26,10 @@ const classification = (e: Element) => e.kind === "vertex" ? "vertex"
 
 function generators(project: Project, body: string, names?: string[]) {
   const ids = new Set(names?.map(originalRole).filter(r => r.startsWith("op:")).map(r => r.split(":")[1]));
-  if (ids.size) return project.features.flatMap(f => f.kind === "modify" && ids.has(f.target)
+  if (ids.size) return project.features.flatMap(f => (f.kind === "modify" || f.kind === "turn") && ids.has(f.target)
     && (f.body === body || names?.some(n => n.startsWith("tool:") && n.split(":")[2] === f.body))
-    ? [{ feature: f.target, sketch: sourceId(f), operation: f.operation, profile: f.profile }] : []);
+    ? [{ feature: f.target, sketch: sourceId(f), operation: f.operation, profile: f.profile,
+      ...(f.kind === "turn" && { revolved: true as const }) }] : []);
 }
 
 function toolSources(project: Project, body: string, names?: string[]) {
@@ -45,7 +46,7 @@ export function provenanceProblem(ref: Reference, project: Project) {
     || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
     return "incompatible";
   if (from.kind !== ref.producer.kind) return "incompatible";
-  if (from.kind === "Extrusion" && ref.producer.kind === "Extrusion" &&
+  if ("feature" in from && "feature" in ref.producer &&
     (from.feature !== ref.producer.feature || from.sketch !== ref.producer.sketch || from.profile !== ref.producer.profile))
     return "missing";
 }

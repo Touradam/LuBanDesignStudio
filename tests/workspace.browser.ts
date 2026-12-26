@@ -144,6 +144,7 @@ async function extrusion() {
   assert.equal(created.index, before.index + 1);
   const output = current(created).parts.at(-1)!;
   const feature = ownerOf(current(created).features, output.id)!;
+  assert.equal(feature.kind, "extrude");
   assert.equal(feature.parameters.depth, 20);
   assert.equal(current(created).sketches[0].visible, false);
   await click("Edit source sketch");

@@ -15,7 +15,7 @@ const edited = commitParameters(named, "Rename", { edit: [{ id: "w", name: "Hous
 test("stable IDs, display units, descriptions, definitions and redo survive native persistence", () => {
   const text = encode(jump(edited, 1));
   const loaded = decode(text);
-  assert.equal(loaded.format, "luban/10");
+  assert.equal(loaded.format, "luban/11");
   assert.equal(loaded.index, 1);
   assert.deepEqual(current(loaded).parameters[0], input);
   const old = evaluate(current(loaded).parameters);
@@ -47,10 +47,11 @@ test("untrusted active and inactive revisions require exact definitions, legal t
     [expr(Array(256).fill("+"))], [expr(["(".repeat(5000)])], [expr([{ ref: "w", name: "Width" }])]])
     assert.throws(() => decode(inactive(bad)));
   assert.throws(() => decode(inactive([input]).replace('"value":12', '"value":1e999')));
-  assert.throws(() => decode(encode(named).replace("luban/10", "luban/8")), /require luban\/9/);
-  assert.throws(() => decode(encode(blank()).replace("luban/10", "luban/4")), /require luban\/9/);
+  assert.throws(() => decode(encode(named).replace("luban/11", "luban/8")), /require luban\/9/);
+  assert.throws(() => decode(encode(blank()).replace("luban/11", "luban/4")), /require luban\/9/);
   assert.deepEqual(decode(JSON.stringify(legacyDocument(edited, 9))), edited);
-  assert.throws(() => decode(encode(named).replace("luban/10", "luban/9")), /require luban\/10/);
+  assert.throws(() => decode(encode(named).replace("luban/11", "luban/9")), /require luban\/10/);
+  assert.deepEqual(decode(encode(edited).replace("luban/11", "luban/10")), edited);
 });
 
 test("v8 slot remains intact; invalid edits preserve the last autosave and rejected v10 bytes are recoverable", () => {

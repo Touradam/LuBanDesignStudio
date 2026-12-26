@@ -3,19 +3,20 @@ import { identifier } from "./constraint-schema";
 
 const producer = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.enum(["Box", "Cylinder", "Sphere"]) }),
-  z.strictObject({ kind: z.literal("Extrusion"), feature: identifier, sketch: identifier,
+  z.strictObject({ kind: z.enum(["Extrusion", "Revolution"]), feature: identifier, sketch: identifier,
     profile: z.string().min(1).max(36000) }),
 ]);
 export const originalRole = (name: string) => name.replace(/^tool:[^:]+:[^:]+:/, "");
 const bevel = /^bevel:[a-zA-Z0-9_-]{1,64}:([XYZ][+-]:[XYZ][+-]|(start|end):(outer|inner):line:[a-zA-Z0-9_-]{1,64})$/;
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
+  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish|turn):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
   tools: z.array(z.strictObject({ feature: identifier, body: identifier, producer,
     operation: z.enum(["union", "subtract", "intersect"]),
-    input: z.string().regex(/^(body|extrude|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
+    input: z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
   generators: z.array(z.strictObject({ feature: identifier, sketch: identifier,
-    operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000) })).min(1).max(16).optional(),
+    operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000),
+    revolved: z.literal(true).optional() })).min(1).max(16).optional(),
   producer,
   kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
   roles: z.array(z.union([z.string().regex(bevel),
@@ -33,7 +34,8 @@ export const edgeKey = (r: EdgeRef) => [r.type, ...r.roles].join("|");
 export const edgeLimit = 64;
 export function edgeState(r: EdgeRef) {
   if (r.state) return r.state.includes(":") ? r.state : `modify:${r.state}`;
-  return r.producer.kind === "Extrusion" ? `extrude:${r.producer.feature}` : `body:${r.body}`;
+  return r.producer.kind === "Extrusion" ? `extrude:${r.producer.feature}` :
+    r.producer.kind === "Revolution" ? `revolve:${r.producer.feature}` : `body:${r.body}`;
 }
 export function checkEdges(edges: EdgeRef[], body: string, input: string) {
   if (!edges.length || edges.length > edgeLimit) throw Error(`Select 1 to ${edgeLimit} supported edges.`);
@@ -59,6 +61,7 @@ export const supportSchema = z.strictObject({
   if (role !== name ? !state || tools?.length !== 1 || !name.startsWith(`tool:${tools[0].feature}:${tools[0].body}:`) : !!tools)
     return false;
   const from = tools?.[0].producer ?? producer;
+  if (generators?.some(g => g.revolved)) return false;
   if (bevel.test(role)) return !!state && !generators &&
     (role.includes(":line:") ? from.kind === "Extrusion" : from.kind === "Box");
   return role.startsWith("op:") ? !!state && generators?.length === 1 && generators[0].feature === role.split(":")[1]

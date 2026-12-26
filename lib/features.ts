@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { identifier, planes, type Sketch } from "./sketch";
 import { extrusionSchema, throughSchema } from "./extrusion";
+import { resolveAxis, revolveSchema } from "./revolve";
 import { checkEdges, edgeLimit, edgeSchema } from "./reference-schema";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
-const ref = z.string().regex(/^(plane|body|sketch|extrude|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
-const bodyState = z.string().regex(/^(body|extrude|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
+const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
+const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
 export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
 });
@@ -27,6 +28,10 @@ const modification = z.discriminatedUnion("operation", [
   step.extend({ operation: z.literal("cut"), parameters: z.union([extrusionSchema, throughSchema]) }),
 ]);
 export type Modification = z.infer<typeof modification>;
+const revolve = extrudeSchema.extend({ kind: z.literal("revolve"), parameters: revolveSchema });
+const turn = step.extend({ kind: z.literal("turn"), operation: z.enum(["join", "cut"]), parameters: revolveSchema });
+export type RevolveFeature = z.infer<typeof revolve>;
+export type Turn = z.infer<typeof turn>;
 export type Sweep = ExtrudeFeature | Modification;
 const combineSchema = z.strictObject({
   kind: z.literal("combine"), target: identifier, body: identifier, tool: identifier,
@@ -41,16 +46,16 @@ const finishSchema = z.strictObject({
   edges: z.array(edgeSchema).min(1).max(edgeLimit),
 });
 export type Finish = z.infer<typeof finishSchema>;
-export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema]);
+export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
-export const sourceId = (feature: Sweep) => feature.inputs[0].slice("sketch:".length);
+export const sourceId = (feature: Sweep | RevolveFeature | Turn) => feature.inputs[0].slice("sketch:".length);
 export const ownerOf = (features: Feature[], output: string) =>
-  features.find((f): f is ExtrudeFeature => f.kind === "extrude" && f.output === output);
+  features.find((f): f is ExtrudeFeature | RevolveFeature => "output" in f && f.output === output);
 export const modifications = (features: Feature[], body: string) =>
   features.filter((f): f is Modification => f.kind === "modify" && f.body === body);
 export const bodySteps = (features: Feature[], body?: string) =>
-  features.filter((f): f is Modification | Combine | Finish =>
+  features.filter((f): f is Modification | Combine | Finish | Turn =>
     "body" in f && (body === undefined || f.body === body));
 export const consumed = (features: Feature[], body: string) =>
   features.some(f => f.kind === "combine" && f.tool === body && !f.keepTool);
@@ -62,7 +67,7 @@ export function latestState(features: Feature[], body: string) {
 }
 // A move may not orphan a sketch/operation, insert before another step
 // or change traversal order. The original support remains a separate input.
-export function canRetarget(features: Feature[], step: Modification, body: string) {
+export function canRetarget(features: Feature[], step: Modification | Turn, body: string) {
   const id = featureId(step);
   const tip = latestState(features, body);
   const index = features.findIndex(f => featureId(f) === id);
@@ -96,12 +101,14 @@ export function sketchInput(s: Sketch) {
   if (s.plane !== "UV") return `plane:${s.plane}`;
   const { body, producer, state } = s.support.reference;
   if (state) return state.includes(":") ? state : `modify:${state}`;
-  return producer.kind === "Extrusion" ? `extrude:${producer.feature}` : `body:${body}`;
+  return producer.kind === "Extrusion" ? `extrude:${producer.feature}` :
+    producer.kind === "Revolution" ? `revolve:${producer.feature}` : `body:${body}`;
 }
+const derived = (p: Sources["parts"][number]) => p.shape.kind === "Extrusion" || p.shape.kind === "Revolution";
 export function sourceFeatures({ parts, sketches }: Sources): Feature[] {
   return [
     ...planes.map(target => ({ kind: "plane" as const, target, inputs: [] })),
-    ...parts.filter(p => p.shape.kind !== "Extrusion").map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
+    ...parts.filter(p => !derived(p)).map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
     ...sketches.map(s => ({ kind: "sketch" as const, target: s.id, inputs: [sketchInput(s)] })),
   ];
 }
@@ -116,7 +123,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   for (const f of project.features) {
     if ("body" in f) {
       if (!project.parts.some(p => p.id === f.body)) throw Error(`${f.name}: missing target body.`);
-      const previous = f.kind === "modify" ? f.inputs[1] : f.inputs[0];
+      const previous = f.kind === "modify" || f.kind === "turn" ? f.inputs[1] : f.inputs[0];
       if (previous !== latestState(prior, f.body) || !prior.some(p => featureId(p) === previous))
         throw Error(`${f.name}: wrong predecessor or inconsistent body history.`);
       if (f.kind === "finish") checkEdges(f.edges, f.body, previous);
@@ -125,7 +132,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
         const tool = project.parts.find(p => p.id === f.tool);
         if (!tool || tool.group === "Archive") throw Error(`${f.name}: missing or archived tool. Hide it instead.`);
         const producer = prior.find(p => featureId(p) === f.inputs[1]);
-        const owner = producer?.kind === "body" ? producer.target : producer?.kind === "extrude" ? producer.output
+        const owner = producer?.kind === "body" ? producer.target : producer && "output" in producer ? producer.output
           : producer && "body" in producer ? producer.body : undefined;
         if (owner !== f.tool) throw Error(`${f.name}: invalid historical tool state or feature order.`);
       }
@@ -142,7 +149,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
     if (!p) throw Error(`${s.name}: missing parent body ${body}.`);
     if (p.group === "Archive") throw Error(`${s.name} requires ${p.name}. Hide the parent instead of archiving it.`);
     if (p.shape.kind !== producer.kind) throw Error(`${s.name}: ${p.name} changed support type.`);
-    if (producer.kind === "Extrusion") {
+    if ("feature" in producer) {
       const f = ownerOf(project.features, body);
       if (!f || f.target !== producer.feature || sourceId(f) !== producer.sketch)
         throw Error(`${s.name}: missing source extrusion ${producer.feature} on ${p.name}.`);
@@ -151,21 +158,26 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
     }
   }
   const ordered = crossBodyOrder ?? orderFeatures(project.features);
-  const outputs = new Map(project.parts.filter(p => p.shape.kind === "Extrusion").map(p => [p.id, p]));
+  const outputs = new Map(project.parts.filter(derived).map(p => [p.id, p]));
   if (ordered.length !== required.size + outputs.size + steps.length) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {
     if (f.kind === "combine" || f.kind === "finish") continue;
-    if (f.kind === "extrude" || f.kind === "modify") {
-      const body = f.kind === "extrude" ? outputs.get(f.output) : project.parts.find(p => p.id === f.body);
-      if (!body) throw Error(`Missing or multiply owned extrusion body: ${f.kind === "extrude" ? f.output : f.body}.`);
-      if (f.kind === "extrude") outputs.delete(f.output);
+    if ("profile" in f) {
+      const body = "output" in f ? outputs.get(f.output) : project.parts.find(p => p.id === f.body);
+      if (!body) throw Error(`Missing or multiply owned extrusion body: ${"output" in f ? f.output : f.body}.`);
+      if ("output" in f) {
+        if (body.shape.kind !== (f.kind === "revolve" ? "Revolution" : "Extrusion"))
+          throw Error(`${body.name}: inconsistent producing feature.`);
+        outputs.delete(f.output);
+      }
       const source = project.sketches.find(s => s.id === sourceId(f));
       if (!source || source.archived) throw Error(`${body.name} needs an active source sketch. Hide it instead of archiving.`);
+      if ("axis" in f.parameters) resolveAxis(source, f.parameters.axis);
       const valid = new Set(source.entities.filter(e => !e.construction && e.kind !== "point").map(e => `${e.kind}:${e.id}`));
       for (const token of f.profile.split(/[,|]/)) if (!valid.delete(token)) {
         const attached = project.sketches.filter(s => s.plane === "UV" && s.support.reference.body === body.id);
         const reason = attached.length ? ` Required by ${attached.map(s => s.name).join(", ")}.` : "";
-        throw Error(`${f.kind === "modify" ? f.name : body.name}: missing or repeated profile edge ${token}.${reason} Restore the original boundary and holes.`);
+        throw Error(`${"name" in f ? f.name : body.name}: missing or repeated profile edge ${token}.${reason} Restore the original boundary and holes.`);
       }
       continue;
     }

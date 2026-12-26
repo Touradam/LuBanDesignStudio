@@ -2,7 +2,8 @@ import { Vector3 } from "three";
 import type { Part, Project } from "./model";
 import type { Recipe, Solid } from "./kernel";
 import { actionId, type Chain } from "./boolean";
-import type { Combine, Finish, Modification } from "./features";
+import type { Combine, Finish, Modification, Turn } from "./features";
+import { revolution } from "./revolve";
 import { edgeKey } from "./reference-schema";
 import type { Region } from "./regions";
 import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
@@ -30,12 +31,14 @@ export class EvaluatedScene extends Map<string, Solid> {
     return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
       : { kind: "Chain", root: input, base: prior, steps: [step] };
   }
-  extend(part: Part, source: Sketch, region: Region, f: Modification): Chain {
+  extend(part: Part, source: Sketch, region: Region, f: Modification | Turn): Chain {
     const prior = this.programs.get(f.inputs[1]);
     if (!prior || part.id !== f.body) throw Error(`${f.name}: missing upstream target.`);
     const { operation, parameters, target } = f;
     const plane = toolFrame(part, source, this.attachments);
-    const step = { operation, parameters, target, plane, region, input: f.inputs[1] };
+    const step = "axis" in parameters
+      ? { ...revolution(plane, source, region, parameters), operation, target, input: f.inputs[1] }
+      : { operation, parameters, target, plane, region, input: f.inputs[1] };
     return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
       : { kind: "Chain", root: f.inputs[1], base: prior, steps: [step] };
   }

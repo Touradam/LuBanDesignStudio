@@ -7,7 +7,7 @@ import { evaluate } from "./parameters/graph";
 import { solve } from "./solver";
 
 const link = z.strictObject({
-  target: z.string().regex(/^(?:sketch:[a-zA-Z0-9_-]{1,64}|extrude|modify|finish):[a-zA-Z0-9_-]{1,64}$/),
+  target: z.string().regex(/^(?:sketch:[a-zA-Z0-9_-]{1,64}|extrude|modify|finish|revolve|turn):[a-zA-Z0-9_-]{1,64}$/),
   parameter: identifier,
 }).readonly();
 export type Binding = z.infer<typeof link>;
@@ -32,6 +32,9 @@ export function consumers(project: Project) {
       const name = f.kind === "extrude" ? project.parts.find(p => p.id === f.output)?.name : f.name;
       const operation = f.kind === "extrude" ? "extrusion" : f.operation;
       items.push({ target: featureId(f), label: `${name} · ${operation} depth`, dimension: "length", value: f.parameters.depth });
+    } else if (f.kind === "revolve" || f.kind === "turn") {
+      const name = f.kind === "revolve" ? project.parts.find(p => p.id === f.output)?.name : f.name;
+      items.push({ target: featureId(f), label: `${name} · revolve angle`, dimension: "angle", value: f.parameters.angle });
     } else if (f.kind === "finish") {
       const size = f.operation === "fillet" ? "fillet radius" : "chamfer distance";
       items.push({ target: featureId(f), label: `${f.name} · ${size}`, dimension: "length", value: f.size });
@@ -57,7 +60,7 @@ export function affectedConsumers(project: Project, id: string) {
     if (affected.has(featureId(f)) || !f.inputs.some(input => affected.has(input))) continue;
     affected.add(featureId(f));
     if ("name" in f) result.push(f.name);
-    else if (f.kind === "extrude") result.push(project.parts.find(p => p.id === f.output)!.name);
+    else if ("output" in f) result.push(project.parts.find(p => p.id === f.output)!.name);
   }
   return result;
 }
@@ -76,7 +79,9 @@ function substitutions(project: Project, editing: boolean) {
     const value = plan.value(parameter, item.dimension);
     if (item.value === value) continue;
     if (!editing) throw Error(`${item.label} is linked. Edit or unlink it in Parameters.`);
-    if (!target.startsWith("sketch:") && (value < 0.001 || value > 10000))
+    if (/^(revolve|turn):/.test(target) && !(value > 0 && value <= 2 * Math.PI))
+      throw Error(`${item.label}: use an angle above 0° and at most 360°.`);
+    if (item.dimension === "length" && !target.startsWith("sketch:") && (value < 0.001 || value > 10000))
       throw Error(`${item.label}: use a value from 0.001 to 10000 mm.`);
     updates.set(target, value);
   }
@@ -110,6 +115,7 @@ export function resolveBindings(base: Project, changes: Changes, bindings: reado
     const value = updates.get(featureId(f));
     if (value === undefined) return f;
     if (f.kind === "finish") return { ...f, size: value };
+    if (f.kind === "revolve" || f.kind === "turn") return { ...f, parameters: { ...f.parameters, angle: value } };
     if ((f.kind === "extrude" || f.kind === "modify") && "depth" in f.parameters)
       return { ...f, parameters: { ...f.parameters, depth: value } };
     throw Error(`Cannot bind ${featureId(f)}.`);
