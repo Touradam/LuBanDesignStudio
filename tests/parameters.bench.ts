@@ -41,7 +41,7 @@ for (const count of [10, 100, 500]) {
     count, references: plan.references, chainReferences: chain.references, chainDepth: Math.min(count, limits.depth),
     addedBytes: Buffer.byteLength(raw) - Buffer.byteLength(empty),
     parse: measure(() => formulas.map(text => parse(tokenize(text, names)))),
-    graph: measure(() => graph(list)), full: measure(() => evaluate(list)),
+    graph: measure(() => graph(list)), full: measure(() => evaluate([...list])),
     edit: measure(() => preview(list, edits)), commit: measure(() => commitParameters(doc, "Width", edits)),
     chain: measure(chain.resolve), shared: measure(plan.resolve),
     encode: measure(() => encode(doc)), decode: measure(() => decode(raw)),

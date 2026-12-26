@@ -108,7 +108,9 @@ export class Geometry {
     for (const [index, revision] of doc.revisions.entries()) {
       if (index === doc.index) continue;
       try {
-        await this.evaluate(revision.project, generation, true);
+        // A linked pad can itself be a terminal output. Check all outputs of
+        // bound snapshots, including those beyond the undo cursor.
+        await this.evaluate(revision.project, generation, !revision.project.bindings.length);
         this.check(generation);
       } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
     }

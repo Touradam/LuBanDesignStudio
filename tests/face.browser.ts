@@ -34,7 +34,7 @@ export async function faceWorkflow(browser: Browser, url: string) {
   await page.addInitScript(([key, text]) => localStorage.setItem(key, text), [extrusionKey, raw]);
   await page.goto(url); await wait("Saved locally");
   assert.equal(await page.evaluate(key => localStorage.getItem(key), extrusionKey), raw);
-  assert.equal((await saved()).format, "luban/9");
+  assert.equal((await saved()).format, "luban/10");
 
   async function pickTop(height: number, expected: string) {
     await input("Camera view").selectOption("Top");

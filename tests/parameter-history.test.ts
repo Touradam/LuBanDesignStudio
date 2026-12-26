@@ -15,7 +15,7 @@ const edited = commitParameters(named, "Rename", { edit: [{ id: "w", name: "Hous
 test("stable IDs, display units, descriptions, definitions and redo survive native persistence", () => {
   const text = encode(jump(edited, 1));
   const loaded = decode(text);
-  assert.equal(loaded.format, "luban/9");
+  assert.equal(loaded.format, "luban/10");
   assert.equal(loaded.index, 1);
   assert.deepEqual(current(loaded).parameters[0], input);
   const old = evaluate(current(loaded).parameters);
@@ -38,7 +38,7 @@ function inactive(parameters: unknown) {
 }
 const expr = (tokens: unknown[]) => ({ ...input, definition: { kind: "expression", tokens } });
 
-test("untrusted active and inactive revisions require exact v9 definitions, legal tokens and valid graphs", () => {
+test("untrusted active and inactive revisions require exact definitions, legal tokens and valid graphs", () => {
   for (const bad of [undefined, null, {}, [input, input], [input, { ...input, id: "b" }],
     [{ ...input, cache: 120 }], [{ ...input, dimension: "angle" }], [{ ...input, definition: { kind: "input", value: null } }],
     [expr([{ ref: "lost" }])], [expr([{ ref: "w" }])], [expr([])], [expr(["("])], [expr(["sqrt"])],
@@ -47,11 +47,13 @@ test("untrusted active and inactive revisions require exact v9 definitions, lega
     [expr(Array(256).fill("+"))], [expr(["(".repeat(5000)])], [expr([{ ref: "w", name: "Width" }])]])
     assert.throws(() => decode(inactive(bad)));
   assert.throws(() => decode(inactive([input]).replace('"value":12', '"value":1e999')));
-  assert.throws(() => decode(encode(named).replace("luban/9", "luban/8")), /require luban\/9/);
-  assert.throws(() => decode(encode(blank()).replace("luban/9", "luban/4")), /require luban\/9/);
+  assert.throws(() => decode(encode(named).replace("luban/10", "luban/8")), /require luban\/9/);
+  assert.throws(() => decode(encode(blank()).replace("luban/10", "luban/4")), /require luban\/9/);
+  assert.deepEqual(decode(JSON.stringify(legacyDocument(edited, 9))), edited);
+  assert.throws(() => decode(encode(named).replace("luban/10", "luban/9")), /require luban\/10/);
 });
 
-test("v8 slot remains intact; invalid edits preserve the last autosave and rejected v9 bytes are recoverable", () => {
+test("v8 slot remains intact; invalid edits preserve the last autosave and rejected v10 bytes are recoverable", () => {
   const doc = jump(sample(), 2);
   const raw = JSON.stringify(legacyDocument(doc, 8));
   const slots = new Map([[finishKey, raw]]);

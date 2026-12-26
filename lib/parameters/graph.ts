@@ -1,4 +1,5 @@
 import { calculate, literal } from "./math";
+import { z } from "zod";
 import { format, parse, type Node } from "./parser";
 import { definitions, limits, type Dimension, type Parameter, type Quantity } from "./schema";
 
@@ -93,13 +94,27 @@ export function graph(parameters: readonly Parameter[]) {
   };
 }
 
-export function evaluate(raw: unknown) {
-  const plan = graph(definitions.parse(raw));
-  return { ...plan, value: plan.resolve() };
+function resolved(parameters: readonly Parameter[]) {
+  const plan = graph(parameters);
+  return Object.freeze({ ...plan, value: plan.resolve() });
 }
 
-export const parameterSchema = definitions.superRefine((items, ctx) => {
-  if (!items.length) return;
-  try { graph(items).resolve(); }
-  catch (e) { ctx.addIssue({ code: "custom", message: (e as Error).message }); }
+// Only deeply frozen arrays produced here can hit the cache. Preview, CAD
+// substitution, commit and whole-history validation share the same result.
+const snapshots = new WeakMap<readonly Parameter[], ReturnType<typeof resolved>>();
+export function evaluate(raw: unknown) {
+  const cached = snapshots.get(raw as readonly Parameter[]);
+  if (cached) return cached;
+  const result = resolved(definitions.parse(raw));
+  snapshots.set(result.parameters, result);
+  return result;
+}
+
+export const parameterSchema = z.transform((raw, ctx) => {
+  try { return evaluate(raw).parameters; }
+  catch (e) {
+    const message = e instanceof z.ZodError ? e.issues[0].message : (e as Error).message;
+    ctx.addIssue({ code: "custom", message });
+    return z.NEVER;
+  }
 });

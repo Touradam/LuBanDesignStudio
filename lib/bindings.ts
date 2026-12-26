@@ -1,0 +1,118 @@
+import { z } from "zod";
+import { constraintSchema, identifier } from "./constraint-schema";
+import { featureId, orderFeatures, type Feature } from "./features";
+import type { Project } from "./model";
+import { preview, type Changes } from "./parameters/edit";
+import { evaluate } from "./parameters/graph";
+import { solve } from "./solver";
+
+const link = z.strictObject({
+  target: z.string().regex(/^(?:sketch:[a-zA-Z0-9_-]{1,64}|extrude|modify|finish):[a-zA-Z0-9_-]{1,64}$/),
+  parameter: identifier,
+}).readonly();
+export type Binding = z.infer<typeof link>;
+export const bindingsSchema = z.custom<unknown[]>(a => Array.isArray(a) && a.length <= 4096,
+  "Expected at most 4096 CAD bindings.").pipe(z.array(link)).readonly();
+
+type Consumer = { target: string; label: string; dimension: "length" | "angle"; value: number };
+export function consumers(project: Project) {
+  const items: Consumer[] = [];
+  for (const s of project.sketches) {
+    const counts = new Map<string, number>();
+    for (const c of s.constraints) {
+      if (!("value" in c) || c.value === null) continue;
+      const index = (counts.get(c.type) ?? 0) + 1;
+      counts.set(c.type, index);
+      items.push({ target: `sketch:${s.id}:${c.id}`, label: `${s.name} · ${c.type} ${index}`,
+        dimension: c.type === "angle" ? "angle" : "length", value: c.value });
+    }
+  }
+  for (const f of project.features) {
+    if ((f.kind === "extrude" || f.kind === "modify") && "depth" in f.parameters) {
+      const name = f.kind === "extrude" ? project.parts.find(p => p.id === f.output)?.name : f.name;
+      const operation = f.kind === "extrude" ? "extrusion" : f.operation;
+      items.push({ target: featureId(f), label: `${name} · ${operation} depth`, dimension: "length", value: f.parameters.depth });
+    } else if (f.kind === "finish") {
+      const size = f.operation === "fillet" ? "fillet radius" : "chamfer distance";
+      items.push({ target: featureId(f), label: `${f.name} · ${size}`, dimension: "length", value: f.size });
+    }
+  }
+  return items;
+}
+
+export function linkedName(project: Project, target: string) {
+  const id = project.bindings.find(b => b.target === target)?.parameter;
+  return id && project.parameters.find(p => p.id === id)?.name;
+}
+
+export function affectedConsumers(project: Project, id: string) {
+  const ids = new Set([id, ...evaluate(project.parameters).affected(id)]);
+  const labels = new Map(consumers(project).map(c => [c.target, c.label]));
+  const affected = new Set<string>(), result: string[] = [];
+  for (const { target, parameter } of project.bindings) if (ids.has(parameter)) {
+    result.push(labels.get(target)!);
+    affected.add(target.startsWith("sketch:") ? target.slice(0, target.lastIndexOf(":")) : target);
+  }
+  for (const f of orderFeatures(project.features)) {
+    if (affected.has(featureId(f)) || !f.inputs.some(input => affected.has(input))) continue;
+    affected.add(featureId(f));
+    if ("name" in f) result.push(f.name);
+    else if (f.kind === "extrude") result.push(project.parts.find(p => p.id === f.output)!.name);
+  }
+  return result;
+}
+
+// Never "repair" imported snapshots. Only an explicit parameter transaction
+// may change numeric fields; every other path requires exact agreement.
+function substitutions(project: Project, editing: boolean) {
+  const updates = new Map<string, number>();
+  if (!project.bindings.length) return updates;
+  const plan = evaluate(project.parameters);
+  const targets = new Map(consumers(project).map(c => [c.target, c]));
+  for (const { target, parameter } of project.bindings) {
+    const item = targets.get(target);
+    if (!item) throw Error(`Missing, duplicate or non-driving target ${target}. Unlink it in Parameters first.`);
+    targets.delete(target);
+    const value = plan.value(parameter, item.dimension);
+    if (item.value === value) continue;
+    if (!editing) throw Error(`${item.label} is linked. Edit or unlink it in Parameters.`);
+    if (!target.startsWith("sketch:") && (value < 0.001 || value > 10000))
+      throw Error(`${item.label}: use a value from 0.001 to 10000 mm.`);
+    updates.set(target, value);
+  }
+  return updates;
+}
+
+export function validateBindings(project: Project) {
+  substitutions(project, false);
+}
+
+export function resolveBindings(base: Project, changes: Changes, bindings: readonly Binding[] = base.bindings): Project {
+  const { parameters } = preview(base.parameters, changes);
+  const candidate = { ...base, parameters, bindings: bindingsSchema.parse(bindings) };
+  const updates = substitutions(candidate, true);
+  if (!updates.size) return candidate;
+  const sketches = base.sketches.map(s => {
+    let changed = false;
+    const constraints = s.constraints.map(c => {
+      const value = updates.get(`sketch:${s.id}:${c.id}`);
+      if (value === undefined) return c;
+      const next = constraintSchema.safeParse({ ...c, value });
+      if (!next.success) throw Error(`${s.name} · ${c.type}: ${next.error.issues[0].message}`);
+      changed = true;
+      return next.data;
+    });
+    if (!changed) return s;
+    try { return { ...s, constraints, entities: solve(s.entities, constraints).entities }; }
+    catch (error) { throw Error(`${s.name}: ${(error as Error).message}`); }
+  });
+  const features = base.features.map((f): Feature => {
+    const value = updates.get(featureId(f));
+    if (value === undefined) return f;
+    if (f.kind === "finish") return { ...f, size: value };
+    if ((f.kind === "extrude" || f.kind === "modify") && "depth" in f.parameters)
+      return { ...f, parameters: { ...f.parameters, depth: value } };
+    throw Error(`Cannot bind ${featureId(f)}.`);
+  });
+  return { ...candidate, sketches, features };
+}

@@ -17,12 +17,12 @@ const sketch: Sketch = { id: "s", name: "Mount", plane: "XZ", visible: true, arc
 test("v1 migration preserves every revision, component, placement, label and redo cursor", () => {
   const migrated = decode(JSON.stringify(legacy));
   assert.equal(migrated.index, 2);
-  assert.equal(migrated.format, "luban/9");
+  assert.equal(migrated.format, "luban/10");
   for (const [i, step] of migrated.revisions.entries()) {
     assert.deepEqual(step, doc.revisions[i]);
   }
   assert.deepEqual(decode(encode(migrated)), migrated);
-  assert.throws(() => decode('{"format":"luban/10"}'), /Unsupported project version/);
+  assert.throws(() => decode('{"format":"luban/11"}'), /Unsupported project version/);
   assert.throws(() => decode(JSON.stringify({ ...legacy, unrecognized: 1 })));
 });
 

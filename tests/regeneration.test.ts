@@ -195,7 +195,7 @@ test("bounded cache, stale job rejection and ordered replay under repeated drivi
   assert.equal(delayed.cacheSize, 0);
 });
 
-test("luban/3 to luban/9 preserves constrained revisions, archived content and original storage on success or failure", () => {
+test("luban/3 to luban/10 preserves constrained revisions, archived content and original storage on success or failure", () => {
   const a = commit(base, "Draw", putSketch(current(base), drawing));
   const doc = jump(commit(a, "Resize", putSketch(current(a), { ...resize(drawing, 150), archived: true })), a.index);
   const raw = JSON.stringify(legacyDocument(doc, 3));
@@ -209,7 +209,7 @@ test("luban/3 to luban/9 preserves constrained revisions, archived content and o
   reader.accept();
   reader.write(store, encode(migrated));
   assert.equal(slots.get(constrainedKey), raw);
-  assert.equal(decode(slots.get(storageKey)!).format, "luban/9");
+  assert.equal(decode(slots.get(storageKey)!).format, "luban/10");
   const invalid = JSON.stringify(legacyDocument(commit(base, "Extrusion", project), 3));
   const failed = new ProjectSlot();
   assert.throws(() => failed.read({ ...store, getItem: key => key === constrainedKey ? invalid : null }));
