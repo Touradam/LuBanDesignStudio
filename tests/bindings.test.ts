@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { affectedConsumers, consumers, linkedName } from "../lib/bindings";
+import { layout, measureDimension } from "../lib/equations";
 import { regenerate } from "../lib/geometry";
-import { commit, commitParameters, current, decode, encode, jump, putSketch } from "../lib/model";
+import { commit, commitParameters, current, decode, encode, jump, parameterKey, putSketch, storageKey } from "../lib/model";
+import { ProjectSlot } from "../lib/persistence";
 import { blank } from "../lib/sample";
 import { featured } from "./combine.fixture";
 import { driveWidth, evaluator, mixed } from "./finish.fixture";
-import { circle } from "./profiles.fixture";
+import { legacyDocument } from "./legacy.fixture";
+import { circle, polygon } from "./profiles.fixture";
 
 const mm = (value: number) => ({ kind: "input", value, unit: "mm" } as const);
 const length = (id: string, value: number | string) =>
@@ -23,6 +26,31 @@ const disk = commit(empty, "Disk", putSketch(current(empty), {
 }));
 const radius = link("sketch:disk:r", "Radius");
 const linked = commitParameters(disk, "Bind", { create: [length("Radius", "Diameter / 2"), length("Diameter", 10)] }, [radius]);
+
+test("angle links solve directed radians, reject out-of-range changes and never infer links from a v9 autosave", () => {
+  const angle = commit(empty, "Angle", putSketch(current(empty), {
+    name: "Lines", id: "lines", plane: "XY", visible: true, archived: false,
+    entities: polygon([[0, 0], [10, 0], [10, 10]]).slice(0, 2),
+    constraints: [{ version: 1, id: "theta", type: "angle", refs: [{ entity: "p0" }, { entity: "p1" }],
+      value: Math.PI / 2, label: [9, 1] }],
+  }));
+  const named = commitParameters(angle, "Angle input", { create: [
+    { id: "a", name: "Slope", dimension: "angle", definition: "45 deg" },
+  ] });
+  const old = JSON.stringify(legacyDocument(named, 9));
+  const map = new Map([[parameterKey, old]]);
+  const store = { getItem: (key: string) => map.get(key) ?? null, setItem: (k: string, v: string) => map.set(k, v) };
+  const slot = new ProjectSlot();
+  assert.deepEqual(slot.read(store), named);
+  const doc = commitParameters(named, "Slope", {}, [link("sketch:lines:theta", "a")]);
+  const sketch = current(doc).sketches[0], c = sketch.constraints[0];
+  assert.ok(c.type === "angle" && Math.abs(measureDimension(c, layout(sketch.entities)) - Math.PI / 4) < 1e-7);
+  slot.accept();
+  slot.write(store, encode(doc));
+  assert.equal(map.get(parameterKey), old);
+  assert.throws(() => commitParameters(doc, "Invalid", { edit: [{ id: "a", definition: "181deg" }] }), /180/);
+  assert.equal(map.get(storageKey), encode(doc));
+});
 
 test("driving circle, rename, explicit unlink, history and numeric independence", () => {
   assert.deepEqual(affectedConsumers(current(linked), "Diameter"), ["Profile · radius 1"]);
