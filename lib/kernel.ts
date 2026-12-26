@@ -1,7 +1,9 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
 import { primitiveRole, sweepRoles } from "./provenance";
-import { shapeSchema, type Shape } from "./model";
+import { message, shapeSchema, type Shape } from "./model";
+import { combine, volume, type Chain, type Change } from "./boolean";
+import { stepLimit } from "./features";
 import { checkMeasure, withFace } from "./face";
 import { extent, type Prism } from "./extrusion";
 
@@ -13,8 +15,12 @@ export interface Solid {
   volume: number;
   bounds: BoundingBox;
   profileArea?: number;
+  changes?: Change[];
+  delta?: DisplayMesh;
+  original?: DisplayMesh;
 }
-export type Recipe = Shape | Prism;
+export type DisplayMesh = Pick<Solid, "positions" | "normals" | "indices">;
+export type Recipe = Shape | Prism | Chain;
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
@@ -85,9 +91,53 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
   return { positions, normals, indices, volume, bounds, profileArea, topology: extractTopology(k, handle, mesh) };
 }
 
+function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Solid {
+  if (!chain.steps.length || chain.steps.length > stepLimit) throw Error("Invalid feature count.");
+  const changes: Change[] = [];
+  const mesh = (h: ShapeHandle): DisplayMesh => {
+    const { positions, normals, indices } = k.meshShape(h, settings ?? { linearDeflection: 0.06, angularDeflection: 0.22 });
+    return { positions, normals, indices };
+  };
+  // Enter the next step before releasing the current one. The bounded stack
+  // owns every tool, result and subshape, even when a downstream step fails.
+  function evaluate(stock: ShapeHandle, before: number, index: number): Solid {
+    const step = chain.steps[index];
+    const last = index === chain.steps.length - 1;
+    try {
+      return withPrism(k, { ...step, kind: "Prism" }, tool => {
+        const { history, change, material } = combine(k, stock, tool, step, before, step.parameters.depth, last && !!chain.preview);
+        changes.push(change);
+        if (!last) return evaluate(history.result, change.after, index + 1);
+        const solid = readSolid(k, history.result, undefined, undefined, settings);
+        solid.changes = changes;
+        if (material !== undefined) {
+          solid.delta = mesh(material);
+          solid.original = mesh(stock);
+        }
+        return solid;
+      });
+    } catch (err) {
+      if (changes.length > index + 1 || (!last && changes.length > index)) throw err;
+      throw Error(`${step.operation === "join" ? "Join" : "Cut"} ${step.target}: ${message(err)}`);
+    }
+  }
+  const base = chain.base;
+  if (base.kind === "Prism") return withPrism(k, base, (stock, area) => {
+    const initial = volume(k, stock);
+    checkMeasure(initial, area * base.parameters.depth, "base volume");
+    return evaluate(stock, initial, 0);
+  });
+  const mark = k.checkpoint();
+  try {
+    const stock = recipe(k, shapeSchema.parse(base));
+    return evaluate(stock, volume(k, stock), 0);
+  } finally { k.releaseSince(mark); }
+}
+
 export function adapter(k: OcctKernel, settings?: TessellateOptions): SolidKernel {
   return {
     build(input) {
+      if (input.kind === "Chain") return replay(k, input, settings);
       if (input.kind === "Prism")
         return withPrism(k, input, (handle, area, roles) => {
           const solid = readSolid(k, handle, area, input.parameters.depth, settings);
