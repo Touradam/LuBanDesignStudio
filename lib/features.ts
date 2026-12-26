@@ -101,7 +101,9 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   const required = new Map(sourceFeatures(project).map(f => [featureId(f), f]));
   const steps = bodySteps(project.features);
   if (steps.length > stepLimit) throw Error(`At most ${stepLimit} Join, Cut or Combine steps per project.`);
-  const ordered = orderFeatures(project.features);
+  // Give cyclic cross-body graphs a cycle diagnostic before the order
+  // check. Keep the more specific legacy source/parent errors otherwise.
+  const crossBodyOrder = steps.some(f => f.kind === "combine") ? orderFeatures(project.features) : undefined;
   const prior: Feature[] = [];
   for (const f of project.features) {
     if (f.kind === "modify" || f.kind === "combine") {
@@ -139,6 +141,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
         throw Error(`${s.name}: supporting profile of ${p.name} changed. Restore the original edges and holes or cancel.`);
     }
   }
+  const ordered = crossBodyOrder ?? orderFeatures(project.features);
   const outputs = new Map(project.parts.filter(p => p.shape.kind === "Extrusion").map(p => [p.id, p]));
   if (ordered.length !== required.size + outputs.size + steps.length) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {

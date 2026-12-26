@@ -123,7 +123,7 @@ export class Geometry {
     const states = new Map<string, Solid>();
     const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
-    for (const tip of tips.values()) if (!history || tip.startsWith("modify:")) required.add(tip);
+    for (const tip of tips.values()) if (!history || /^(modify|combine):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
       if (f.kind === "sketch") {
@@ -145,12 +145,16 @@ export class Geometry {
         }
         continue;
       }
-      if (f.kind !== "body" && f.kind !== "extrude" && f.kind !== "modify") continue;
-      const p = bodies.get(f.kind === "extrude" ? f.output : f.kind === "modify" ? f.body : f.target);
+      if (f.kind !== "body" && f.kind !== "extrude" && f.kind !== "modify" && f.kind !== "combine") continue;
+      const p = bodies.get(f.kind === "extrude" ? f.output : "body" in f ? f.body : f.target);
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
-      const name = f.kind === "modify" ? `${p.name} / ${f.name}` : p.name;
-      if (f.kind === "extrude" || f.kind === "modify") {
+      const name = "name" in f ? `${p.name} / ${f.name}` : p.name;
+      if (f.kind === "combine") {
+        const tool = bodies.get(f.tool);
+        if (!tool) throw Error(`${name}: missing tool body.`);
+        recipe = scene.combine(p, tool, f);
+      } else if (f.kind === "extrude" || f.kind === "modify") {
         try {
           const source = sketches.get(sourceId(f));
           if (!source || source.archived || (f.kind === "extrude" && p.shape.kind !== "Extrusion"))

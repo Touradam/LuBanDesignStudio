@@ -55,6 +55,7 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
     new Vector3(b.xmax + b.xmin, b.ymax + b.ymin, b.zmax + b.zmin).multiplyScalar(0.5), [b]);
   const span = Math.hypot(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin);
   const step = recipe.kind === "Chain" ? recipe.steps.at(-1)! : recipe;
+  if ("tool" in step) throw Error("Body operations require the Combine preview.");
   const { plane, parameters } = step;
   const depth = parameters.mode === "through" ? solid.changes!.at(-1)!.depth : parameters.depth;
   const signed = parameters.direction === "negative" ? -depth : depth;

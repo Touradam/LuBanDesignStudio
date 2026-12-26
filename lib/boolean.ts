@@ -4,8 +4,13 @@ import { checkMeasure } from "./face";
 import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
 
-export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region">;
-export type Chain = { kind: "Chain"; base: Shape | Prism; steps: Step[]; preview?: boolean };
+export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region"> & { input?: string };
+export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
+export type Action = Step | PairStep;
+export const actionId = (s: Action) => `${"tool" in s ? "combine" : "modify"}:${s.target}`;
+export type Base = Shape | Prism;
+export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];
+  steps: Action[]; preview?: boolean };
 export type BodyChange = { id: string; before: number; after: number; toolVolume: number; overlap: number };
 export type Change = BodyChange & { depth: number };
 

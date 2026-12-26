@@ -1,10 +1,10 @@
 import { Vector3 } from "three";
 import type { Part, Project } from "./model";
 import type { Recipe, Solid } from "./kernel";
-import type { Chain } from "./boolean";
-import type { Modification } from "./features";
+import { actionId, type Chain } from "./boolean";
+import type { Combine, Modification } from "./features";
 import type { Region } from "./regions";
-import { bodyFrame, checkedFrame, placedFrame } from "./placement";
+import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
 import { resolveReference, type Reference } from "./references";
 import { supportSchema, type FaceSupport } from "./reference-schema";
 import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
@@ -25,9 +25,30 @@ export class EvaluatedScene extends Map<string, Solid> {
     if (!prior || part.id !== f.body) throw Error(`${f.name}: missing upstream target.`);
     const { operation, parameters, target } = f;
     const plane = toolFrame(part, source, this.attachments);
-    const step = { operation, parameters, target, plane, region };
+    const step = { operation, parameters, target, plane, region, input: f.inputs[1] };
     return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
-      : { kind: "Chain", base: prior, steps: [step] };
+      : { kind: "Chain", root: f.inputs[1], base: prior, steps: [step] };
+  }
+  combine(target: Part, tool: Part, f: Combine): Chain {
+    if (target.id !== f.body || tool.id !== f.tool || target.id === tool.id) throw Error("Select two different bodies.");
+    const roots = new Map<string, Chain["base"]>();
+    const actions = new Map<string, Chain["steps"][number]>();
+    // Both prefixes are already topologically sorted. Merge by stable state,
+    // never by recipe equality: identical tools have different provenance.
+    for (const id of f.inputs) {
+      const program = this.programs.get(id);
+      if (!program) throw Error(`${f.name}: unresolved input ${id}.`);
+      if (program.kind !== "Chain") roots.set(id, program);
+      else {
+        roots.set(program.root!, program.base);
+        for (const r of program.roots ?? []) roots.set(r.id, r.base);
+        for (const action of program.steps) actions.set(actionId(action), action);
+      }
+    }
+    const [[root, base], ...others] = [...roots];
+    const matrix = relativePlacement(target, tool);
+    return { kind: "Chain", root, base, roots: others.map(([id, base]) => ({ id, base })),
+      steps: [...actions.values(), { target: f.target, tool: f.tool, inputs: f.inputs, operation: f.operation, matrix }] };
   }
   basis(sketch: Sketch): Basis {
     if (sketch.plane !== "UV") return sketch.plane;

@@ -1,8 +1,8 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
-import { evolveFaces, primitiveRole, sweepRoles } from "./provenance";
+import { evolveFaces, primitiveRole, sweepRoles, transformTool } from "./provenance";
 import { message, shapeSchema, type Shape } from "./model";
-import { combine, preciseBounds, volume, type Chain, type Change } from "./boolean";
+import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
 import { checkMeasure, withFace } from "./face";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
@@ -16,6 +16,9 @@ export interface Solid {
   bounds: BoundingBox;
   profileArea?: number;
   changes?: Change[];
+  pairs?: BodyChange[];
+  toolMesh?: DisplayMesh;
+  commonMesh?: DisplayMesh;
   delta?: DisplayMesh;
   original?: DisplayMesh;
   toolCenter?: [number, number, number];
@@ -25,7 +28,7 @@ export type Recipe = Shape | Prism | Chain;
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
-export type Timings = { boolean: number; tessellation: number; topology: number };
+export type Timings = { boolean: number; tessellation: number; topology: number; transform?: number };
 
 function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   if (shape.kind === "Sphere") return k.makeSphere(shape.diameter / 2);
@@ -103,18 +106,71 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
 }
 
 function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timing?: Timings): Solid {
-  if (!chain.steps.length || chain.steps.length > stepLimit) throw Error("Invalid feature count.");
-  const changes: Change[] = [];
+  const roots = [{ id: chain.root ?? "base", base: chain.base }, ...chain.roots ?? []];
+  if (!chain.steps.length || chain.steps.length > stepLimit || roots.length > chain.steps.length + 1)
+    throw Error("Invalid feature count.");
+  type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
+    pairs: BodyChange[]; area?: number };
+  const states = new Map<string, State>();
+  function state(id: string) {
+    const value = states.get(id);
+    if (!value) throw Error(`Missing or out-of-order input ${id}.`);
+    return value;
+  }
   const mesh = (h: ShapeHandle): DisplayMesh => {
     const { positions, normals, indices } = k.meshShape(h, settings ?? { linearDeflection: 0.06, angularDeflection: 0.22 });
     return { positions, normals, indices };
   };
-  // Enter the next step before releasing the current one. The bounded stack
-  // owns every tool, result and subshape, even when a downstream step fails.
-  function evaluate(stock: ShapeHandle, before: number, index: number, roles: Map<number, string>): Solid {
+  // Walk a flat, deduplicated program once. Continue inside each prism's
+  // checkpoint so all earlier states stay alive until the final extraction.
+  function evaluate(index: number): Solid {
     const step = chain.steps[index];
     const last = index === chain.steps.length - 1;
+    const id = actionId(step);
+    if (states.has(id)) throw Error(`Duplicate operation ${id}.`);
+    const upstream = state("tool" in step ? step.inputs[0] : step.input ??
+      (index ? actionId(chain.steps[index - 1]) : roots[0].id));
+    const { handle: stock, value: before, roles } = upstream;
+    function finish(next: State, tool: ShapeHandle, material?: ShapeHandle, common?: ShapeHandle): Solid {
+      states.set(id, next);
+      if (!last) return evaluate(index + 1);
+      const solid = readSolid(k, next.handle, undefined, undefined, settings, timing);
+      solid.profileArea = next.area;
+      solid.changes = next.changes;
+      solid.pairs = next.pairs;
+      solid.topology.state = "tool" in step ? id : step.target;
+      for (const face of solid.topology.face) {
+        const role = next.roles.get(face.id);
+        face.role = role === "primitive" && chain.base.kind !== "Prism" ? primitiveRole(chain.base, face) : role;
+      }
+      if (material !== undefined) {
+        solid.delta = mesh(material);
+        solid.original = mesh(stock);
+        if ("tool" in step) {
+          solid.toolMesh = mesh(tool);
+          if (common !== undefined && next.pairs.at(-1)!.overlap > 0 && common !== material) solid.commonMesh = mesh(common);
+        } else {
+          const { x, y, z } = k.getCenterOfMass(tool);
+          solid.toolCenter = [x, y, z];
+        }
+      }
+      return solid;
+    }
     try {
+      if ("tool" in step) {
+        const input = state(step.inputs[1]);
+        const transformStart = timing && performance.now();
+        const transformed = transformTool(k, input.handle, step.matrix, input.roles, input.value);
+        if (timing) timing.transform = (timing.transform ?? 0) + performance.now() - transformStart!;
+        const start = timing && performance.now();
+        const { history, change, material, intersection } = booleanResult(k, stock, transformed.handle, step.operation,
+          step.target, before, last && !!chain.preview);
+        if (timing) timing.boolean += performance.now() - start!;
+        const next = evolveFaces(k, history, stock, transformed.handle, roles, transformed.roles, step.target,
+          `tool:${step.target}:${step.tool}:`);
+        return finish({ ...upstream, handle: history.result, value: change.after, roles: next,
+          pairs: [...upstream.pairs, change] }, transformed.handle, material, intersection);
+      }
       let parameters: Extrusion;
       if (step.parameters.mode === "through") {
         if (step.operation !== "cut") throw Error("Through All is only available for cuts.");
@@ -127,40 +183,31 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
         const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
         if (timing) timing.boolean += performance.now() - start!;
         const next = evolveFaces(k, history, stock, tool, roles, swept, step.target);
-        changes.push(change);
-        if (!last) return evaluate(history.result, change.after, index + 1, next);
-        const solid = readSolid(k, history.result, undefined, undefined, settings, timing);
-        solid.changes = changes;
-        solid.topology.state = step.target;
-        for (const face of solid.topology.face) {
-          const role = next.get(face.id);
-          face.role = role === "primitive" && base.kind !== "Prism" ? primitiveRole(base, face) : role;
-        }
-        if (material !== undefined) {
-          const { x, y, z } = k.getCenterOfMass(tool);
-          solid.toolCenter = [x, y, z];
-          solid.delta = mesh(material);
-          solid.original = mesh(stock);
-        }
-        return solid;
+        return finish({ ...upstream, handle: history.result, value: change.after, roles: next,
+          changes: [...upstream.changes, change] }, tool, material);
       });
     } catch (err) {
-      if (!last && changes.length > index) throw err;
-      throw Error(`${step.operation === "join" ? "Join" : "Cut"} ${step.target}: ${message(err)}`);
+      if (!last && states.has(id)) throw err;
+      throw Error(`${step.operation[0].toUpperCase()}${step.operation.slice(1)} ${step.target}: ${message(err)}`);
     }
   }
-  const base = chain.base;
-  if (base.kind === "Prism") return withPrism(k, base, (stock, area, roles) => {
-    const initial = volume(k, stock);
-    checkMeasure(initial, area * base.parameters.depth, "base volume");
-    return { ...evaluate(stock, initial, 0, roles), profileArea: area };
-  });
+  function buildRoot(index: number): Solid {
+    if (index === roots.length) return evaluate(0);
+    const { id, base } = roots[index];
+    if (states.has(id)) throw Error(`Duplicate input ${id}.`);
+    if (base.kind === "Prism") return withPrism(k, base, (handle, area, roles) => {
+      const value = volume(k, handle);
+      checkMeasure(value, area * base.parameters.depth, "base volume");
+      states.set(id, { handle, value, area, roles, changes: [], pairs: [] });
+      return buildRoot(index + 1);
+    });
+    const handle = recipe(k, shapeSchema.parse(base));
+    const roles = new Map(k.getSubShapes(handle, "face").map((_, i) => [i, "primitive"] as const));
+    states.set(id, { handle, value: volume(k, handle), roles, changes: [], pairs: [] });
+    return buildRoot(index + 1);
+  }
   const mark = k.checkpoint();
-  try {
-    const stock = recipe(k, shapeSchema.parse(base));
-    const roles = new Map(k.getSubShapes(stock, "face").map((_, id) => [id, "primitive"] as const));
-    return evaluate(stock, volume(k, stock), 0, roles);
-  } finally { k.releaseSince(mark); }
+  try { return buildRoot(0); } finally { k.releaseSince(mark); }
 }
 
 export function adapter(k: OcctKernel, settings?: TessellateOptions, timing?: Timings): SolidKernel {
