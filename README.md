@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.5A: single-user parametric CAD with associative planar face sketches, New Body extrusion and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.5B: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -52,7 +52,7 @@ Use the viewport list or keys **1** through **4** for Body, Face, Edge and Verte
 
 The inspector reports kernel area, length, radius, centroid and a sample normal. Planar faces show one normal. Curved faces show the normal only at a point that lies on the trimmed face. Closed circles omit start and end. Coordinates are shown in the body frame and after the body’s placement. Lengths and areas follow mm or inches with the correct power. Two vertices report world distance. Two straight edges or two planar faces report the smaller unoriented angle, from 0° to 90°. Other pairs say they are unsupported.
 
-Supported persistent roles survive a rebuild: extrusion start and end caps, side faces tied to one source edge, primitive axis faces on an unmodified box, a cylinder barrel or bore, and a sphere. Seams, poles, fillets, pockets, slots and split faces stay runtime-only. If a role disappears or matches more than one element, the selection is cleared and the inspector says so. Triangle numbers are never saved.
+Supported persistent roles include extrusion caps, side faces tied to one source edge, plain box faces, cylinder barrels and bores, spheres and unique boolean descendants. Seams, poles, primitive fillets, slots and split faces stay runtime-only. If a role disappears or matches more than one element, the selection is cleared and the inspector says so. Triangle numbers are never saved.
 
 ## Sketch on a face
 
@@ -62,13 +62,22 @@ Supported persistent roles survive a rebuild: extrusion start and end caps, side
 4. Choose **Circle**, enter Center U = 20, Center V = 15 and Radius = 10 mm. Add it, optionally fix the center and place a radius dimension, then **Finish Sketch**. Reopen the sketch from the explorer to edit its local dimensions.
 5. Extrude this sketch by 15 mm. The separate cylinder occupies Z = 20 to 35 mm and has volume 4,712.38898 mm³. Edit the first extrusion to 50 mm. The cylinder now occupies Z = 50 to 65 mm with the same volume. Undo and redo restore the whole chain.
 
-Supported: all six faces of plain boxes, extrusion start/end caps (including holes), and straight-edge extrusion walls, including inclined walls. Curved surfaces, modified boxes and unresolved roles are not sketch supports. Hiding the parent is safe; archiving it is blocked. Restoring the original profile or cancelling is required if a face disappears, its profile changes identity, or its normal reverses. There is no automatic reassignment. See `docs/architecture.md` for anchoring, placement order and tolerances.
+Supported: all six faces of plain boxes, extrusion start/end caps (including holes), straight-edge walls and unique planar descendants, including boss tops and pocket floors. Curved surfaces, built-in rim/slot/fillet faces and unresolved roles are not sketch supports. Hiding the parent is safe; archiving a required parent is blocked. Restore the original profile or cancel if a face disappears, its profile changes identity or its normal reverses. There is no automatic reassignment.
+
+## Add a boss and drill a through hole
+
+1. Start with the 100 × 60 × 20 mm New Body plate above, lower corner at (0, 0). Sketch a radius 10 mm circle at U = 50, V = 30 on the top cap. Finish and choose **Extrude → Join**. Confirm the target is the plate. Set 15 mm outward (+N). Check **Original**, **Changes** and **Result** before applying. Expect one body, 124,712.389 mm³.
+2. Pick the new boss top. Sketch a radius 4 mm circle at the same U/V. Choose **Extrude → Cut → Through All**. The default is inward (−N). The removed volume is 1,759.292 mm³; the result is 122,953.097 mm³. Increase the original plate depth to 50 mm. The opening still crosses both the boss and the plate.
+3. For a pocket, choose **Cut → Blind**. On a fresh 20 mm plate a centered 40 × 20 mm rectangle cut 8 mm leaves 12 mm of stock and 113,600 mm³. **Symmetric** uses half the total distance on each side. Reverse is explicit; no automatic retry flips the direction.
+4. The explorer groups steps below their target. Edit the sketch, name, depth or extent there. The inspector lists OCCT volumes and dependents. An edited step previews its immediate result. Apply also rebuilds every dependent step before saving one revision. Cancel or a rejected edit keeps the previous solid and autosave. Undo and redo operate on accepted revisions.
+
+Face sketches suggest their support as target. Origin sketches with several bodies require a selection. Check the target name, group and preview. Retargeting is available only for a final operation with no dependents and a compatible earlier target state. It does not move the sketch. A disconnected Join needs a different profile, greater reach or **New Body**. Cuts must leave exactly one solid. One filled region per step can include inner loops. A split, missing or ambiguous support blocks dependent regeneration.
 
 ## Keep work safe
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates the document structure and regenerates the requested revision. Other revisions are regenerated when visited.
 
-`luban/5` stores editable recipes, semantic face supports, sketches, constraints, dimensions, label positions, extrusion inputs and output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/4` migrate explicitly without inferring attachments or constraints. Earlier browser slots remain intact. **Older releases cannot open v5 files.** Keep an original download when switching versions. On a rejected local save use **Recover original** to download the untouched data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v5 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/6` stores editable recipes, ordered feature inputs and extent intent, semantic face supports, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/5` migrate explicitly with historical extrusions preserved as New Body. Earlier browser slots remain intact. **Older releases cannot open v6 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v6 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
@@ -81,4 +90,4 @@ Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relati
 
 ## Scope
 
-**2D** is an inspection view; **Create Sketch** enters drawing mode. Extrusions produce one new solid per feature. No automatic fusion, face cuts, selective fillets or general booleans. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits and local measurements. Run `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
+**2D** is an inspection view; **Create Sketch** enters drawing mode. Up to 32 Join/Cut steps per project. Modified bodies cannot be duplicated. No suppression, feature reordering, multi-solid results, arbitrary body booleans or selective fillets. Manufacturing validation and exchange formats are outside this release. Material presets are visual only. See `docs/architecture.md` for reference limits, mathematical checks and measurements. Run `npx tsx tests/modifications.bench.ts` for sequential modeling, `npx tsx tests/support.bench.ts` for the face workflow and `npx tsx tests/extrusion.bench.ts` for extrusion.
