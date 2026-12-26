@@ -4,16 +4,14 @@ import { OcctKernel } from "occt-wasm";
 import { Vector3 } from "three";
 import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { box, commit, current, cylinder, decode, encode, jump, putCombine, putExtrusion, putModification, putSketch, replace, zero,
-  type Part, type Project, type Vector } from "../lib/model";
-import { displayed, latestState } from "../lib/features";
+import { box, commit, current, cylinder, decode, encode, jump, putCombine, putExtrusion, replace, zero,
+  type Part, type Vector } from "../lib/model";
+import { displayed } from "../lib/features";
 import { blank } from "../lib/sample";
-import { captureReference, resolveReference } from "../lib/references";
-import { resolveSupport } from "../lib/support";
-import { circle, polygon } from "./profiles.fixture";
+import { resolveReference } from "../lib/references";
 import { placement } from "../lib/placement";
 import { regions } from "../lib/regions";
-import { assembly, block, combine, pair, part, plate } from "./combine.fixture";
+import { assembly, block, combine, featured, modify, pair, part, plate, sketchOn } from "./combine.fixture";
 
 let k: OcctKernel;
 before(async () => { k = await OcctKernel.init(); });
@@ -27,21 +25,6 @@ function harness() {
 }
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) <= Math.max(1e-7, Math.abs(b) * 1e-9), `${a} != ${b}`);
 const drill = part("B", cylinder(10, 40));
-
-async function sketchOn(engine: Geometry, p: Project, body: string, role: string, id: string, x = 0, radius = 2) {
-  const scene = await engine.build(p), t = scene.get(body)!.topology;
-  const face = t.face.find(f => f.role === role);
-  assert.ok(face, `No ${role}: ${t.face.map(f => f.role)}`);
-  const ref = captureReference(p, body, t, face);
-  const { support } = resolveSupport(p, scene, ref, scene.attachments);
-  return putSketch(p, { plane: "UV", id, name: id, support, visible: true, archived: false,
-    entities: [circle("disk", [x, 0], radius)], constraints: [] });
-}
-function modify(p: Project, body: string, id: string, depth: number, join = false) {
-  return putModification(p, { kind: "modify", target: id, name: id, body, operation: join ? "join" : "cut",
-    inputs: [`sketch:${p.sketches.at(-1)!.id}`, latestState(p.features, body)], profile: "circle:disk",
-    parameters: { mode: "one-sided", direction: join ? "positive" : "negative", depth } });
-}
 
 test("rotated tool floor follows its source; lost and ambiguous references never jump to other faces", async () => {
   const { engine } = harness();
@@ -66,20 +49,11 @@ test("rotated tool floor follows its source; lost and ambiguous references never
 
 test("extruded target with boss and pocket accepts an independently modified tool and preserves histories", async () => {
   const { engine } = harness();
-  const base = assembly(part("B", box(10, 10, 40), [-25, 0, 10]));
-  const entities = polygon([[-50, -30], [50, -30], [50, 30], [-50, 30]]);
-  const pad = putExtrusion(putSketch(base, { id: "outline", name: "Outline", plane: "XY", entities,
-    constraints: [], archived: false, visible: true }), { kind: "extrude", target: "base", output: "A",
-    inputs: ["sketch:outline"], profile: regions(entities)[0].ref,
-    parameters: { mode: "one-sided", depth: 20, direction: "positive" } }, { ...plate, shape: { kind: "Extrusion" } });
-  const boss = modify(await sketchOn(engine, pad, "A", "end", "bossSketch", 0, 10), "A", "boss", 10, true);
-  const pocket = modify(await sketchOn(engine, boss, "A", "end", "recessSketch", 25, 5), "A", "pocket", 6);
+  const { pocket, result: p } = await featured(engine);
   // A centered blind tool pocket would leave a loose slug. Opening the
   // pocket at the side leaves a half-cylinder attached to the plate.
   const loose = modify(await sketchOn(engine, pocket, "B", "Z+", "toolSketch"), "B", "toolPocket", 15);
   await assert.rejects(engine.build(combine(loose, "subtract")), /splits/);
-  const tool = modify(await sketchOn(engine, pocket, "B", "Z+", "toolSketch", 5), "B", "toolPocket", 15);
-  const p = combine(tool, "subtract");
   const scene = await engine.build(p);
   near(scene.get("A")!.volume, 120000 + 850 * Math.PI - (2000 - 10 * Math.PI));
   assert.equal(scene.get("A")!.changes!.length, 2);
@@ -210,4 +184,48 @@ test("v7 preserves input states, operation edits, retention and dimensions acros
   await assert.rejects(regenerate(commit(loaded, "Miss", miss), engine), /No measurable|overlap/);
   assert.equal(accepted.text, raw);
   near(accepted.scene.get("A")!.volume, 20000);
+});
+
+test("100 distinct rotated tool edits preserve wall references and bounded resources after cache eviction", async () => {
+  const { engine, jobs } = harness();
+  const tool = part("B", box(20, 10, 40), zero, [0, 0, 45]);
+  const p = await sketchOn(engine, combine(assembly(plate, tool), "subtract"), "A", "tool:pair:B:X+", "wall");
+  let peak = 0;
+  for (let i = 1; i <= 100; i++) {
+    const width = 20 + i / 50, x = i / 10;
+    const candidate = replace(p, { ...tool, shape: box(width, 10, 40), position: [x, 0, 0] });
+    const scene = await engine.build(candidate);
+    near(scene.get("A")!.volume, 120000 - 200 * width);
+    const { normal, origin } = scene.attachments.get("wall")!.world;
+    near(normal[0], -Math.SQRT1_2); near(normal[1], -Math.SQRT1_2);
+    near(origin[0], x + width * Math.SQRT1_2 / 2); near(origin[1], width * Math.SQRT1_2 / 2);
+    assert.equal(k.shapeCount, 0);
+    peak = Math.max(peak, engine.cacheSize);
+    assert.ok(peak <= 96);
+  }
+  assert.ok(jobs.length >= 202);
+  near((await engine.build(p)).get("A")!.volume, 116000);
+  engine.dispose();
+  assert.equal(engine.cacheSize, 0);
+});
+
+test("an independent extrusion on an earlier placed target face follows its parent exactly once", async () => {
+  const { engine } = harness();
+  const stock: Part = { ...plate, position: [28, 19, 10], rotation: [34, 12, -50] };
+  const sketch = await sketchOn(engine, assembly(stock), "A", "Z+", "outline", 0, 5);
+  const extruded = putExtrusion(sketch, { kind: "extrude", target: "borer", inputs: ["sketch:outline"],
+    output: "B", profile: "circle:disk", parameters: { mode: "one-sided", depth: 25, direction: "negative" } },
+  part("B", { kind: "Extrusion" }));
+  const cut = combine(extruded, "subtract");
+  const moved: Part = { ...stock, shape: box(100, 60, 15), rotation: [-25, 17, 21], position: [-20, 34, 9] };
+  for (const body of [stock, moved]) {
+    const scene = await engine.build(replace(cut, body));
+    const height = body === stock ? 20 : 15;
+    const target = scene.get("A")!;
+    near(target.volume, height * (6000 - 25 * Math.PI));
+    near(scene.get("B")!.volume, 625 * Math.PI);
+    const wall = target.topology.face.find(f => f.role === "tool:pair:B:outer:circle:disk")!;
+    near(wall.centroid[0], 0); near(wall.centroid[1], 0);
+    near(wall.bounds.zmax, height / 2); near(wall.bounds.zmin, -height / 2);
+  }
 });
