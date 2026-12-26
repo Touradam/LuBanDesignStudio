@@ -1,0 +1,77 @@
+import { Vector3 } from "three";
+import type { Project } from "./model";
+import type { Solid } from "./kernel";
+import { checkedFrame, placedFrame } from "./placement";
+import { resolveReference, type Reference } from "./references";
+import { supportSchema, type FaceSupport } from "./reference-schema";
+import { frames, local, projectPoint, vectorIn, type Frame, type XY } from "./sketch";
+import type { Face } from "./topology";
+
+export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame };
+export const unsupported = "Sketching requires a planar face with a stable geometric reference. Select a plain box face, extrusion cap or straight wall.";
+
+// Always derive axes in the generating body's coordinates before placement.
+// The projected datum is independent of trim area, holes and tessellation.
+export function resolveSupport(project: Project, scene: ReadonlyMap<string, Solid>,
+  reference: Reference | undefined, sourceFrames: ReadonlyMap<string, Attachment>, expected?: FaceSupport): Attachment {
+  const parsed = supportSchema.safeParse({ kind: "face", convention: "projected-origin-v1", reference, sense: 1 });
+  if (!parsed.success) throw Error(unsupported);
+  const support = parsed.data;
+  const ref = support.reference;
+  const part = project.parts.find(p => p.id === ref.body);
+  if (!part) throw Error("Missing parent body.");
+  if (part.group === "Archive") throw Error("Restore the supporting body from Archive.");
+  const match = resolveReference(ref, project, scene);
+  if (match.status !== "resolved") throw Error(`Supporting face ${match.status}. Restore its original profile and face type.`);
+  const face = match.element;
+  if (face.kind !== "face" || face.type !== "plane" || !face.normal || !(face.area > 0)) throw Error(unsupported);
+  const role = ref.roles[0];
+  const n = new Vector3(...face.normal);
+  let datum = frames.XY, u = new Vector3(1, 0, 0);
+  let axis: Vector3;
+  const producer = ref.producer;
+  if (producer.kind === "Extrusion") {
+    const sketch = project.sketches.find(s => s.id === producer.sketch);
+    if (!sketch) throw Error("Missing source sketch.");
+    const basis = sourceFrames.get(sketch.id)?.world ?? frames[sketch.plane];
+    if (!basis) throw Error("Missing upstream sketch frame.");
+    datum = basis;
+    axis = new Vector3(...datum.normal);
+    if (role === "start" || role === "end") u = new Vector3(...datum.u);
+    else {
+      const line = sketch.entities.find(e => e.id === role.split(":")[2]);
+      if (!line || line.kind !== "line" || line.construction) throw Error("Missing generating line.");
+      u = new Vector3(...vectorIn(datum, [line.b[0] - line.a[0], line.b[1] - line.a[1], 0])).normalize();
+      axis = u.clone().cross(axis);
+    }
+  } else {
+    if (part.shape.kind !== "Box" || part.shape.rim || part.shape.slots || part.shape.fillet) throw Error(unsupported);
+    const i = "XYZ".indexOf(role[0]);
+    axis = new Vector3().setComponent(i, role[1] === "+" ? 1 : -1);
+    if (i === 0) u.set(0, 1, 0);
+    if (axis.dot(n) < 0) throw Error("Inconsistent box orientation.");
+  }
+  if (axis.clone().cross(n).length() > 1e-10) throw Error("Invalid supporting face orientation.");
+  support.sense = axis.dot(n) < 0 ? -1 : 1;
+  if (expected && expected.sense !== support.sense)
+    throw Error("Supporting normal reversed. Restore the original direction to avoid mirroring the sketch.");
+  const body = checkedFrame({ origin: face.point ?? face.centroid, u: u.toArray(),
+    v: n.clone().cross(u).toArray(), normal: n.toArray() });
+  body.origin = projectPoint(body, datum.origin);
+  return { support, face, body, world: placedFrame(part, body) };
+}
+
+// Only for the non-interactive overlay. Each polyline belongs to an actual
+// trimmed edge of the resolved face, including the inner wires.
+export function boundaryPaths({ face, body }: Attachment, solid: Solid): XY[][] {
+  const { edge, lines } = solid.topology;
+  return face.edges.map(id => {
+    const { offset, count } = edge[id];
+    const points: XY[] = [];
+    for (let i = offset; i < offset + count; i += 3) {
+      const [x, y] = local(body, [lines[i], lines[i + 1], lines[i + 2]]);
+      points.push([x, y]);
+    }
+    return points;
+  });
+}
