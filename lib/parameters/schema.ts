@@ -72,23 +72,36 @@ export function indexNames(items: readonly Pick<ParameterInfo, "id" | "name">[])
 
 // Only reuse objects validated and deeply frozen here. JSON input never has
 // this identity, and therefore always goes through the strict schema.
-const validated = new WeakSet<Parameter>();
-const definition = z.transform((raw, ctx): Parameter => {
-  if (validated.has(raw as Parameter)) return raw as Parameter;
-  const result = parameter.safeParse(raw);
-  if (!result.success) {
-    const { message, path } = result.error.issues[0];
-    ctx.issues.push({ code: "custom", path, message, input: raw });
-    return z.NEVER;
+const sizes = new WeakMap<Parameter, number>();
+const encoder = new TextEncoder();
+export const definitions = z.custom<unknown[]>(a => Array.isArray(a) && a.length <= limits.parameters,
+  `Expected at most ${limits.parameters} parameters.`).transform((raw, ctx) => {
+  // Stop on the first malformed definition instead of collecting thousands
+  // of token errors. Count UTF-8 bytes as we go, including array separators.
+  const list: Parameter[] = [];
+  let bytes = 2;
+  for (const item of raw) {
+    let p = item as Parameter;
+    let size = sizes.get(p);
+    if (size === undefined) {
+      const result = parameter.safeParse(item);
+      if (!result.success) {
+        const { message, path } = result.error.issues[0];
+        ctx.addIssue({ code: "custom", path: [list.length, ...path], message });
+        return z.NEVER;
+      }
+      p = result.data;
+      size = encoder.encode(JSON.stringify(p)).length;
+      sizes.set(p, size);
+    }
+    bytes += size + (list.length ? 1 : 0);
+    if (bytes > limits.bytes) {
+      ctx.addIssue({ code: "custom", message: `Parameter data exceeds ${limits.bytes} bytes per revision.` });
+      return z.NEVER;
+    }
+    list.push(p);
   }
-  validated.add(result.data);
-  return result.data;
-});
-
-export const definitions = boundedArray(definition, limits.parameters, "parameters").superRefine((list, ctx) => {
-  try {
-    indexNames(list);
-    if (list.length && new TextEncoder().encode(JSON.stringify(list)).length > limits.bytes)
-      throw Error(`Parameter data exceeds ${limits.bytes} bytes per revision.`);
-  } catch (e) { ctx.addIssue({ code: "custom", message: (e as Error).message }); }
+  try { indexNames(list); }
+  catch (e) { ctx.addIssue({ code: "custom", message: (e as Error).message }); }
+  return Object.freeze(list);
 });

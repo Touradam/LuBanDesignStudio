@@ -27,6 +27,10 @@ test("definition metadata, immutable snapshots and early collection limits", () 
   const large = Array.from({ length: 512 }, (_, i) =>
     ({ ...width, id: String(i), name: `A${i}`, description: "x".repeat(256) }));
   assert.throws(() => definitions.parse(large), /bytes/);
+  assert.throws(() => definitions.parse(large.map(p => ({ ...p, description: "寬".repeat(80) }))), /bytes/);
+  const malformed = { ...width, definition: { kind: "expression", tokens: ["?"] } };
+  const resultOfBatch = definitions.safeParse(Array(limits.parameters).fill(malformed));
+  assert.equal(resultOfBatch.error?.issues.length, 1);
 });
 
 const expr = (id: string, definition: string) => ({ id, name: id, definition, dimension: "length" as const });
@@ -58,6 +62,8 @@ test("candidate edits reuse unchanged definitions; rename and reorder do not reb
   assert.equal(edited.formula("Inner"), "HousingWidth - 2 * Wall");
   assert.deepEqual(edited.parameters.map(p => p.id), [...base.order].reverse());
   assert.equal(edited.parameters.find(p => p.id === "Inner"), base.parameters[1]);
+  const inner = base.parameters[1].definition;
+  assert.ok(inner.kind === "expression" && Object.isFrozen(inner.tokens) && Object.isFrozen(inner.tokens[0]));
   assert.equal(edited.value("Inner", "length"), 134);
   assert.equal(edited.value("Half", "length"), 67);
   const reused = preview(edited.parameters, { create: [expr("other", "1mm")], edit: [{ id: "Wall", name: "Width" }] });

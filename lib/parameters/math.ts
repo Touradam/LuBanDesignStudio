@@ -9,10 +9,16 @@ function checked(value: number, dimension: Dimension): Quantity {
   return Object.freeze({ value: value === 0 ? 0 : value, dimension });
 }
 
+function scaled(value: number, factor: number, dimension: Dimension, divide = false) {
+  const result = divide ? value / factor : value * factor;
+  if (result === 0 && value !== 0 && factor !== 0) throw Error("Numeric underflow.");
+  return checked(result, dimension);
+}
+
 export function literal(value: number, unit?: Unit): Quantity {
   const dimension = unitDimension(unit);
-  checked(value, dimension);
-  return checked(unit ? value * factors[unit] : value, dimension);
+  const raw = checked(value, dimension);
+  return unit ? scaled(value, factors[unit], dimension) : raw;
 }
 
 export function inUnit(q: Quantity, unit: Unit): number {
@@ -33,11 +39,11 @@ function binary(op: "+" | "-" | "*" | "/", a: Quantity, b: Quantity) {
   if (op === "*") {
     if (a.dimension !== "scalar" && b.dimension !== "scalar")
       throw Error(`Unsupported product: ${a.dimension} * ${b.dimension}.`);
-    return checked(x * y, a.dimension === "scalar" ? b.dimension : a.dimension);
+    return scaled(x, y, a.dimension === "scalar" ? b.dimension : a.dimension);
   }
   if (y === 0) throw Error("Division by zero.");
   if (b.dimension !== "scalar") same(a, b);
-  return checked(x / y, b.dimension === "scalar" ? a.dimension : "scalar");
+  return scaled(x, y, b.dimension === "scalar" ? a.dimension : "scalar", true);
 }
 
 // Only accepts the parser's postorder output, never user-supplied executable code.
@@ -58,7 +64,8 @@ export function calculate(nodes: readonly Node[], values: ReadonlyMap<string, Qu
     } else {
       const args = stack.splice(-node.count);
       for (const arg of args) same(args[0], arg);
-      const value = node.call === "abs" ? Math.abs(args[0].value) : Math[node.call](...args.map(q => q.value));
+      const extreme = node.call === "min" ? Math.min : Math.max;
+      const value = node.call === "abs" ? Math.abs(args[0].value) : extreme(...args.map(q => q.value));
       stack.push(checked(value, args[0].dimension));
     }
   }

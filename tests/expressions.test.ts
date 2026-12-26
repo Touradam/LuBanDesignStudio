@@ -45,6 +45,7 @@ test("invalid syntax, tokens, dimensions, overflow and unsafe expressions fail c
   assert.throws(() => run("10mm / (2-2)"), /Division by zero/);
   assert.throws(() => literal(NaN), /finite/);
   assert.throws(() => literal(Infinity), /finite/);
+  assert.throws(() => literal(Number.MIN_VALUE, "deg"), /underflow/);
   assert.throws(() => calculate(parse(tokenize("1/Width", names)), new Map([["x", literal(Number.MIN_VALUE)]])), /finite/);
 });
 
