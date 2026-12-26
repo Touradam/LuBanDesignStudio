@@ -2,7 +2,7 @@ import { z } from "zod";
 import { identifier } from "./constraint-schema";
 
 const producer = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.enum(["Box", "Cylinder", "Sphere"]) }),
+  z.strictObject({ kind: z.enum(["Box", "Cylinder", "Sphere", "Instance"]) }),
   z.strictObject({ kind: z.enum(["Extrusion", "Revolution"]), feature: identifier, sketch: identifier,
     profile: z.string().min(1).max(36000) }),
 ]);
@@ -10,16 +10,17 @@ export const originalRole = (name: string) => name.replace(/^tool:[^:]+:[^:]+:/,
 const bevel = /^bevel:[a-zA-Z0-9_-]{1,64}:([XYZ][+-]:[XYZ][+-]|(start|end):(outer|inner):line:[a-zA-Z0-9_-]{1,64})$/;
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish|turn):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
+  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish|turn|pattern):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
   tools: z.array(z.strictObject({ feature: identifier, body: identifier, producer,
     operation: z.enum(["union", "subtract", "intersect"]),
-    input: z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
+    input: z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
   generators: z.array(z.strictObject({ feature: identifier, sketch: identifier,
     operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000),
     revolved: z.literal(true).optional() })).min(1).max(16).optional(),
   producer,
   kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
   roles: z.array(z.union([z.string().regex(bevel),
+    z.string().regex(/^repeat:[a-zA-Z0-9_-]{1,48}:\d{1,2}(_\d{1,2})?:(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/),
     z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)
   ])).min(1).max(16),
 });
@@ -32,7 +33,7 @@ export const edgeSchema = referenceSchema.extend({
 export type EdgeRef = z.infer<typeof edgeSchema>;
 export const edgeKey = (r: EdgeRef) => [r.type, ...r.roles].join("|");
 export const edgeLimit = 64;
-export function edgeState(r: EdgeRef) {
+export function edgeState(r: Reference) {
   if (r.state) return r.state.includes(":") ? r.state : `modify:${r.state}`;
   return r.producer.kind === "Extrusion" ? `extrude:${r.producer.feature}` :
     r.producer.kind === "Revolution" ? `revolve:${r.producer.feature}` : `body:${r.body}`;

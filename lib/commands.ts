@@ -20,6 +20,7 @@ function resize(s: Shape, f: number): Shape {
 }
 const operations: { [K in Command["operation"]]: (p: Part, c: Extract<Command, { operation: K }>) => Part } = {
   scale: (p, c) => {
+    if (p.shape.kind === "Instance") throw Error("Resize the source of the pattern.");
     if (p.shape.kind === "Revolution") throw Error("Edit the revolution angle or its source sketch to resize this body.");
     if (p.shape.kind === "Extrusion") throw Error("Edit the extrusion depth or its source sketch to resize this body.");
     return { ...p, shape: resize(p.shape, c.factor) };

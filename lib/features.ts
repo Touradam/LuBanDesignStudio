@@ -3,11 +3,12 @@ import { identifier, planes, type Sketch } from "./sketch";
 import { extrusionSchema, throughSchema } from "./extrusion";
 import { resolveAxis, revolveSchema } from "./revolve";
 import { checkEdges, edgeLimit, edgeSchema } from "./reference-schema";
+import { datums, instanceId, instanceLimit, patternInputs, patternSchema, slots } from "./patterns";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
-const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
-const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/);
+const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/);
+const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/);
 export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
 });
@@ -47,7 +48,12 @@ const finishSchema = z.strictObject({
   edges: z.array(edgeSchema).min(1).max(edgeLimit),
 });
 export type Finish = z.infer<typeof finishSchema>;
-export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn]);
+const pattern = z.strictObject({ kind: z.literal("pattern"), name: step.shape.name,
+  target: identifier.max(48), spec: patternSchema, inputs: z.array(bodyState).min(1).max(4) });
+const copies = pattern.extend({ operation: z.literal("copies"), seed: identifier });
+const replay = pattern.extend({ operation: z.enum(["join", "cut"]), body: identifier, generator: bodyState.optional() });
+export type Pattern = z.infer<typeof copies> | z.infer<typeof replay>;
+export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
 export const sourceId = (feature: ProfileFeature) => feature.inputs[0].slice("sketch:".length);
@@ -56,7 +62,7 @@ export const ownerOf = (features: Feature[], output: string) =>
 export const modifications = (features: Feature[], body: string) =>
   features.filter((f): f is Modification => f.kind === "modify" && f.body === body);
 export const bodySteps = (features: Feature[], body?: string) =>
-  features.filter((f): f is Modification | Combine | Finish | Turn =>
+  features.filter((f): f is Modification | Combine | Finish | Turn | z.infer<typeof replay> =>
     "body" in f && (body === undefined || f.body === body));
 export const consumed = (features: Feature[], body: string) =>
   features.some(f => f.kind === "combine" && f.tool === body && !f.keepTool);
@@ -97,7 +103,7 @@ export function orderFeatures(features: Feature[]): Feature[] {
   return ordered;
 }
 
-type Sources = { parts: { id: string; shape: { kind: string }; name: string; group: string }[]; sketches: Sketch[] };
+type Sources = { parts: { id: string; shape: { kind: string; pattern?: string; slot?: string }; name: string; group: string }[]; sketches: Sketch[] };
 export function sketchInput(s: Sketch) {
   if (s.plane !== "UV") return `plane:${s.plane}`;
   const { body, producer, state } = s.support.reference;
@@ -109,19 +115,52 @@ const derived = (p: Sources["parts"][number]) => p.shape.kind === "Extrusion" ||
 export function sourceFeatures({ parts, sketches }: Sources): Feature[] {
   return [
     ...planes.map(target => ({ kind: "plane" as const, target, inputs: [] })),
-    ...parts.filter(p => !derived(p)).map(p => ({ kind: "body" as const, target: p.id, inputs: [] })),
+    ...parts.filter(p => !derived(p)).map(p => ({ kind: "body" as const, target: p.id,
+      inputs: p.shape.kind === "Instance" ? [`pattern:${p.shape.pattern}`] : [] })),
     ...sketches.map(s => ({ kind: "sketch" as const, target: s.id, inputs: [sketchInput(s)] })),
   ];
 }
 export function validateFeatures(project: Sources & { features: Feature[] }) {
   const required = new Map(sourceFeatures(project).map(f => [featureId(f), f]));
   const steps = bodySteps(project.features);
-  if (steps.length > stepLimit) throw Error(`At most ${stepLimit} Join, Cut, Combine or finishing steps per project.`);
+  const parents = project.features.filter(f => f.kind === "pattern" && f.operation === "copies");
+  const outputsById = new Map(project.parts.filter(p => p.shape.kind === "Instance").map(p => [p.id, p.shape]));
+  let generated = 0;
+  if (steps.length + parents.length > stepLimit) throw Error(`At most ${stepLimit} Join, Cut, Combine, pattern or finishing steps per project.`);
   // Give cyclic cross-body graphs a cycle diagnostic before the order
   // check. Keep the more specific legacy source/parent errors otherwise.
   const crossBodyOrder = steps.some(f => f.kind !== "modify") ? orderFeatures(project.features) : undefined;
   const prior: Feature[] = [];
+  const repeated = new Set<string>();
   for (const f of project.features) {
+    if (f.kind === "pattern") {
+      const seed = "seed" in f ? f.seed : f.body;
+      const part = project.parts.find(p => p.id === seed);
+      const generator = "generator" in f ? f.generator : undefined;
+      const inputs = patternInputs(latestState(prior, seed), f.spec, generator);
+      if (!part || part.group === "Archive" || part.shape.kind === "Instance")
+        throw Error(`${f.name}: choose an active, non-instance source.`);
+      if (inputs.join("|") !== f.inputs.join("|") || inputs.some(id => !prior.some(p => featureId(p) === id)))
+        throw Error(`${f.name}: missing or inconsistent pattern predecessor.`);
+      if (datums(f.spec).some(r => !project.parts.some(p => p.id === r.body && p.group !== "Archive")))
+        throw Error(`${f.name}: missing or archived reference.`);
+      if (generator) {
+        const tool = prior.find(p => featureId(p) === generator);
+        if (!tool || (tool.kind !== "turn" && tool.kind !== "modify") || tool.body !== seed || tool.operation !== f.operation)
+          throw Error(`${f.name}: select an earlier extrusion or revolution Join or Cut on this body.`);
+      } else if (f.operation !== "copies" && (f.operation !== "join" || f.spec.kind !== "mirror"))
+        throw Error(`${f.name}: only a body mirror can join without a generating feature.`);
+      if (!generator && repeated.has(inputs[0]))
+        throw Error(`${f.name}: nested body patterns are unsupported.`);
+      const list = slots(patternSchema.parse(f.spec));
+      generated += list.length;
+      if (generated > instanceLimit) throw Error(`Limit the project to ${instanceLimit} generated instances.`);
+      if (f.operation === "copies") for (const slot of list) {
+        const id = instanceId(f.target, slot), shape = outputsById.get(id);
+        if (shape?.pattern !== f.target || shape.slot !== slot) throw Error(`${f.name}: missing or inconsistent instance ${slot}.`);
+        outputsById.delete(id);
+      }
+    }
     if ("body" in f) {
       if (!project.parts.some(p => p.id === f.body)) throw Error(`${f.name}: missing target body.`);
       const previous = f.kind === "modify" || f.kind === "turn" ? f.inputs[1] : f.inputs[0];
@@ -138,6 +177,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
         if (owner !== f.tool) throw Error(`${f.name}: invalid historical tool state or feature order.`);
       }
     }
+    if (f.kind === "pattern" || f.inputs.some(id => repeated.has(id))) repeated.add(featureId(f));
     prior.push(f);
   }
   for (const s of project.sketches) {
@@ -160,9 +200,10 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   }
   const ordered = crossBodyOrder ?? orderFeatures(project.features);
   const outputs = new Map(project.parts.filter(derived).map(p => [p.id, p]));
-  if (ordered.length !== required.size + outputs.size + steps.length) throw Error("Missing or extra modeling feature.");
+  if (outputsById.size) throw Error("Unexpected pattern instance.");
+  if (ordered.length !== required.size + outputs.size + steps.length + parents.length) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {
-    if (f.kind === "combine" || f.kind === "finish") continue;
+    if (f.kind === "combine" || f.kind === "finish" || f.kind === "pattern") continue;
     if ("profile" in f) {
       const body = "output" in f ? outputs.get(f.output) : project.parts.find(p => p.id === f.body);
       if (!body) throw Error(`Missing or multiply owned extrusion body: ${"output" in f ? f.output : f.body}.`);
@@ -186,7 +227,8 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
     if (!expected) throw Error(`Missing source for ${featureId(f)}.`);
     if (new Set(f.inputs).size !== f.inputs.length) throw Error("Repeated feature input.");
     if (f.kind === "plane" && f.inputs.length) throw Error("Origin planes cannot have dependencies.");
-    if (f.kind === "body" && f.inputs.length) throw Error("A primitive body cannot consume other features.");
+    if (f.kind === "body" && f.inputs.join("|") !== expected.inputs.join("|"))
+      throw Error(expected.inputs.length ? "Wrong body producer." : "A primitive body cannot consume other features.");
     if (f.kind === "sketch" && (f.inputs.length !== 1 || f.inputs[0] !== expected.inputs[0]))
       throw Error(`Wrong plane reference for ${featureId(f)}.`);
   }

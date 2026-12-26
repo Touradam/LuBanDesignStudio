@@ -3,7 +3,11 @@ import { after, before, test } from "node:test";
 import { Matrix4, Vector3 } from "three";
 import { OcctKernel } from "occt-wasm";
 import { adapter } from "../lib/kernel";
-import { box, cylinder } from "../lib/model";
+import { box, cylinder, commit, commitParameters, current, decode, encode, jump, putPattern, replace } from "../lib/model";
+import { blank } from "../lib/sample";
+import { captureReference } from "../lib/references";
+import { assembly, part } from "./combine.fixture";
+import { apply, byRoles, evaluator } from "./finish.fixture";
 import { rows } from "../lib/placement";
 import type { Chain } from "../lib/boolean";
 import type { Instance } from "../lib/repetition";
@@ -117,4 +121,45 @@ test("Circular: eight full or five partial flange holes at exact 45 degree inter
   }
   for (const angle of [0, -1, 7]) assert.throws(() =>
     instances({ kind: "circular", axis: "Z", count: 5, angle, reverse: false }));
+});
+
+test("Historical datum, deterministic body IDs, downstream finishing and guarded count reduction", async () => {
+  const engine = evaluator(k);
+  const p = assembly(part("A", box(40, 20, 10), [30, 0, 0]));
+  const t = (await engine.build(p)).get("A")!.topology;
+  const plane = captureReference(p, "A", t, t.face.find(f => f.role === "X+")!)!;
+  const mirror = putPattern(p, { kind: "pattern", target: "mirror", operation: "copies", seed: "A",
+    spec: { kind: "mirror", plane }, inputs: [], name: "Mirror" });
+  const scene = await engine.build(mirror);
+  near(scene.get("inst_mirror_1")!.bounds.xmin, 50);
+  near(scene.get("A")!.volume, 8000);
+  const moved = replace(mirror, { ...p.parts[0], shape: box(30, 20, 10) });
+  near((await engine.build(moved)).get("inst_mirror_1")!.bounds.xmin, 45);
+  const doc = commitParameters(commit(blank(), "Base", p), "Drivers", { create: [
+    { id: "n", name: "Copies", dimension: "scalar", definition: { kind: "input", value: 4 } },
+    { id: "s", name: "Pitch", dimension: "length", definition: { kind: "input", value: 55, unit: "mm" } },
+  ] });
+  const edge = t.edge.find(e => e.start && e.end && Math.abs(e.end[0] - e.start[0]) > 39)!;
+  const axis = captureReference(p, "A", t, edge)!;
+  const array = putPattern(current(doc), { kind: "pattern", target: "array", name: "Array", operation: "copies",
+    seed: "A", spec: { kind: "linear", count: 2, spacing: 1, reverse: false, axis }, inputs: [] },
+  [{ target: "pattern:array:count", parameter: "n" }, { target: "pattern:array:spacing", parameter: "s" }]);
+  const last = "inst_array_3_0";
+  near((await engine.build(array)).get(last)!.bounds.xmin, 175);
+  const finished = await apply(engine, array, "chamfer", 1, byRoles("X+", "Y+"), "rim", last);
+  const base = commit(doc, "Finish", finished);
+  const resize = (value: number) => commitParameters(base, "Count", { edit: [{ id: "n", definition: { kind: "input", value } }] });
+  for (const n of [0, 1, 2, 2.5, 65]) assert.throws(() => resize(n));
+  const bigger = resize(5);
+  const loaded = decode(encode(jump(bigger, base.index)));
+  assert.deepEqual(current(loaded), current(base));
+  assert.deepEqual(jump(loaded, bigger.index), bigger);
+  await engine.verifyHistory(loaded);
+  near((await engine.build(current(bigger))).get(last)!.volume, 7995);
+  const corrupt = JSON.parse(encode(loaded));
+  corrupt.revisions.at(-1).project.features.find((f: { kind: string }) => f.kind === "pattern").inputs = ["body:lost"];
+  assert.throws(() => decode(JSON.stringify(corrupt)));
+  assert.throws(() => decode(encode(base).replace("luban/12", "luban/11")), /require luban\/12/);
+  assert.deepEqual(decode(encode(doc).replace("luban/12", "luban/11")), doc);
+  engine.dispose();
 });

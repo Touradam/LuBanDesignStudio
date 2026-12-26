@@ -6,7 +6,7 @@ import { message, shapeSchema, type Shape } from "./model";
 import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
 import { checkMeasure, vector, withFace } from "./face";
-import { Vector3 } from "three";
+import { Matrix4, Vector3 } from "three";
 import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
 import { checkRevolution, type Revolution } from "./revolve";
 import { repeatSolid, type PatternChange, type Tool } from "./repetition";
@@ -146,7 +146,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
   type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
     pairs: BodyChange[]; turns?: BodyChange[]; patterns?: PatternChange[]; finishes?: FinishChange[]; area?: number };
   const states = new Map<string, State>();
-  const generators = new Map<string, Tool>();
+  const generators = new Map<string, Tool & { through?: Prism }>();
   function state(id: string) {
     const value = states.get(id);
     if (!value) throw Error(`Missing or out-of-order input ${id}.`);
@@ -195,10 +195,28 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       if ("instances" in step) {
         const seed = "generator" in step && step.generator ? generators.get(step.generator) : upstream;
         if (!seed) throw Error("Missing additive or subtractive seed.");
-        const { handle, roles, change } = repeatSolid(k, upstream, seed, step);
-        if (step.operation === "copy")
-          return finish({ handle, roles, value: change.after, changes: [], pairs: [] });
-        return finish({ ...upstream, handle, roles, value: change.after, patterns: [...upstream.patterns ?? [], change] });
+        const replay = (tool: Tool) => {
+          const { handle, roles, change } = repeatSolid(k, upstream, tool, step);
+          if (step.operation === "copy")
+            return finish({ handle, roles, value: change.after, changes: [], pairs: [] });
+          return finish({ ...upstream, handle, roles, value: change.after, patterns: [...upstream.patterns ?? [], change] });
+        };
+        // A transformed Through All cutter must still exit the current stock.
+        const prism = "through" in seed ? seed.through : undefined;
+        if (prism) {
+          const frame = frameOf(prism.plane), bounds = preciseBounds(k, stock);
+          let depth = prism.parameters.depth;
+          for (const { matrix: m } of step.instances) {
+            const transform = new Matrix4().set(m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11], 0,0,0,1);
+            const origin = new Vector3(...frame.origin).applyMatrix4(transform).toArray();
+            const normal = new Vector3(...frame.normal).transformDirection(transform).toArray();
+            depth = Math.max(depth, throughDistance({ ...frame, origin, normal }, prism.parameters.direction, bounds));
+          }
+          if (depth > prism.parameters.depth + 1e-8)
+            return sweep(k, { ...prism, parameters: { ...prism.parameters, depth } },
+              (handle, _, roles) => replay({ handle, roles }));
+        }
+        return replay(seed);
       }
       if ("edges" in step) {
         const output = finishSolid(k, stock, roles, step, before, timing);
@@ -241,7 +259,9 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
         parameters = { direction, mode: "one-sided", depth: throughDistance(step.plane, direction, bounds) };
       } else parameters = extrusionSchema.parse(step.parameters);
       return sweep(k, { ...step, parameters, kind: "Prism" }, (tool, _, swept) => {
-        generators.set(id, { handle: tool, roles: swept });
+        generators.set(id, { handle: tool, roles: swept, ...(step.parameters.mode === "through" && {
+          through: { kind: "Prism", parameters, plane: step.plane, region: step.region },
+        }) });
         const start = timing && performance.now();
         const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
         if (timing) timing.boolean += performance.now() - start!;

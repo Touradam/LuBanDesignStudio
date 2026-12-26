@@ -1,6 +1,6 @@
 import { Matrix4, Vector3 } from "three";
 import { z } from "zod";
-import { referenceSchema, type Reference } from "./reference-schema";
+import { edgeState, referenceSchema, type Reference } from "./reference-schema";
 import type { Instance } from "./repetition";
 import { rows } from "./placement";
 
@@ -21,6 +21,21 @@ export const patternSchema = z.discriminatedUnion("kind", [mirror, linear, circu
   p => p.kind !== "linear" || p.count * (p.second?.count ?? 1) <= instanceLimit,
   `Use at most ${instanceLimit} instances including the seed.`);
 export type PatternSpec = z.infer<typeof patternSchema>;
+export function datums(spec: PatternSpec) {
+  const values = spec.kind === "mirror" ? [spec.plane] :
+    [spec.axis, spec.kind === "linear" ? spec.second?.axis : undefined];
+  return values.filter((v): v is Reference => typeof v === "object");
+}
+export function patternInputs(input: string, spec: PatternSpec, generator?: string) {
+  return [...new Set([input, ...generator ? [generator] : [], ...datums(spec).map(edgeState)])];
+}
+export function slots(spec: PatternSpec) {
+  if (spec.kind === "mirror") return ["1"];
+  if (spec.kind === "circular") return Array.from({ length: spec.count - 1 }, (_, i) => String(i + 1));
+  return Array.from({ length: spec.count * (spec.second?.count ?? 1) - 1 },
+    (_, i) => `${(i + 1) % spec.count}_${Math.floor((i + 1) / spec.count)}`);
+}
+export const instanceId = (target: string, slot: string) => `inst_${target}_${slot}`;
 export type Datum = { point: Vector3; direction: Vector3 };
 type Resolve = (ref: Reference, kind: "plane" | "line" | "axis") => Datum;
 const axes = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] } as const;

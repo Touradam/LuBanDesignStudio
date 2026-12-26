@@ -5,16 +5,17 @@ import type { Project } from "./model";
 import { preview, type Changes } from "./parameters/edit";
 import { evaluate } from "./parameters/graph";
 import { solve } from "./solver";
+import { setPatternValues, syncInstances } from "./pattern-model";
 
 const link = z.strictObject({
-  target: z.string().regex(/^(?:sketch:[a-zA-Z0-9_-]{1,64}|extrude|modify|finish|revolve|turn):[a-zA-Z0-9_-]{1,64}$/),
+  target: z.string().regex(/^(?:(sketch|pattern):[a-zA-Z0-9_-]{1,64}|extrude|modify|finish|revolve|turn):[a-zA-Z0-9_-]{1,64}$/),
   parameter: identifier,
 }).readonly();
 export type Binding = z.infer<typeof link>;
 export const bindingsSchema = z.custom<unknown[]>(a => Array.isArray(a) && a.length <= 4096,
   "Expected at most 4096 CAD bindings.").pipe(z.array(link)).readonly();
 
-type Consumer = { target: string; label: string; dimension: "length" | "angle"; value: number };
+type Consumer = { target: string; label: string; dimension: "length" | "angle" | "scalar"; value: number };
 export function consumers(project: Project) {
   const items: Consumer[] = [];
   for (const s of project.sketches) {
@@ -35,6 +36,18 @@ export function consumers(project: Project) {
     } else if (f.kind === "revolve" || f.kind === "turn") {
       const name = f.kind === "revolve" ? project.parts.find(p => p.id === f.output)?.name : f.name;
       items.push({ target: featureId(f), label: `${name} · revolve angle`, dimension: "angle", value: f.parameters.angle });
+    } else if (f.kind === "pattern" && f.spec.kind !== "mirror") {
+      const add = (key: string, dimension: Consumer["dimension"], value: number) =>
+        items.push({ target: `${featureId(f)}:${key}`, label: `${f.name} · ${key}`, dimension, value });
+      add("count", "scalar", f.spec.count);
+      if (f.spec.kind === "circular") add("angle", "angle", f.spec.angle);
+      else {
+        add("spacing", "length", f.spec.spacing);
+        if (f.spec.second) {
+          add("rows", "scalar", f.spec.second.count);
+          add("pitch", "length", f.spec.second.spacing);
+        }
+      }
     } else if (f.kind === "finish") {
       const size = f.operation === "fillet" ? "fillet radius" : "chamfer distance";
       items.push({ target: featureId(f), label: `${f.name} · ${size}`, dimension: "length", value: f.size });
@@ -54,7 +67,7 @@ export function affectedConsumers(project: Project, id: string) {
   const affected = new Set<string>(), result: string[] = [];
   for (const { target, parameter } of project.bindings) if (ids.has(parameter)) {
     result.push(labels.get(target)!);
-    affected.add(target.startsWith("sketch:") ? target.slice(0, target.lastIndexOf(":")) : target);
+    affected.add(/^(sketch|pattern):/.test(target) ? target.slice(0, target.lastIndexOf(":")) : target);
   }
   for (const f of orderFeatures(project.features)) {
     if (affected.has(featureId(f)) || !f.inputs.some(input => affected.has(input))) continue;
@@ -112,6 +125,7 @@ export function resolveBindings(base: Project, changes: Changes, bindings: reado
     catch (error) { throw Error(`${s.name}: ${(error as Error).message}`); }
   });
   const features = base.features.map((f): Feature => {
+    if (f.kind === "pattern") return setPatternValues(f, updates);
     const value = updates.get(featureId(f));
     if (value === undefined) return f;
     if (f.kind === "finish") return { ...f, size: value };
@@ -120,5 +134,6 @@ export function resolveBindings(base: Project, changes: Changes, bindings: reado
       return { ...f, parameters: { ...f.parameters, depth: value } };
     throw Error(`Cannot bind ${featureId(f)}.`);
   });
-  return { ...candidate, sketches, features };
+  const result = { ...candidate, sketches, features };
+  return [...updates.keys()].some(t => t.startsWith("pattern:")) ? syncInstances(result) : result;
 }

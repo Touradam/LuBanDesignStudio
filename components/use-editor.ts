@@ -180,6 +180,7 @@ export function useEditor() {
   function add(kind: Part["shape"]["kind"], source?: Part) {
     const id = crypto.randomUUID();
     if (source) return transact(() => {
+      if (source.shape.kind === "Instance") throw Error("Edit the parent pattern to add instances.");
       if (bodySteps(project.features, source.id).length)
         throw Error("Duplicating a modified body is not supported. Create a New Body from its sketch.");
       const box = placedBounds(source, state.scene.get(source.id)!);
@@ -193,7 +194,7 @@ export function useEditor() {
         ? putExtrusion(project, { ...owner, target: crypto.randomUUID(), output: id }, copy)
         : addBody(project, copy));
     }, { id, fit: true });
-    if (kind === "Extrusion" || kind === "Revolution") throw Error("Choose a source sketch first.");
+    if (kind === "Extrusion" || kind === "Revolution" || kind === "Instance") throw Error("Choose a source feature first.");
     const shape = primitives[kind];
     const [, , h] = dimensions(shape);
     const top = Math.max(0, ...project.parts.filter(p => displayed(project.features, p)).map(p => placedBounds(p, state.scene.get(p.id)!).max.z));
@@ -274,6 +275,8 @@ export function useEditor() {
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),
+    pattern: (next: Project, label: string, id: string) =>
+      transact(() => commit(state.doc, label, next), { id, fit: true }),
     fit: () => setFrame(f => f + 1),
   };
 }

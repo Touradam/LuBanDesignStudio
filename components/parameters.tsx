@@ -163,7 +163,7 @@ export default function Parameters({ editor: e, close }: { editor: Editor; close
               {computed.affected.join(", ")}</details>}
           </div>}
           <div className={css.group}><Link2 size={16} />CAD links <small>{draft.targets.length} selected</small></div>
-          {draft.dimension === "scalar" ? <small>Only length and angle parameters can drive CAD inputs.</small> : <>
+          {draft.dimension === "scalar" && <small>Pattern counts require whole numbers including the seed.</small>}
             <input type="search" aria-label="Search CAD inputs" placeholder="Find a dimension or feature" value={filter}
               onChange={ev => setFilter(ev.target.value)} />
             <div className={css.targets}>
@@ -175,12 +175,11 @@ export default function Parameters({ editor: e, close }: { editor: Editor; close
                 return <label key={c.target} className={css.target} title={c.target}>
                   <input type="checkbox" aria-label={`Link ${c.label}`} checked={checked} disabled={!!other}
                     onChange={() => change({ targets: checked ? draft.targets.filter(t => t !== c.target) : [...draft.targets, c.target] })} />
-                  <span>{c.label}</span><small>{other ? `Linked to ${driver}` : `${+c.value.toPrecision(8)} ${c.dimension === "angle" ? "rad" : "mm"}`}</small>
+                  <span>{c.label}</span><small>{other ? `Linked to ${driver}` : `${+c.value.toPrecision(8)} ${c.dimension === "angle" ? "rad" : c.dimension === "scalar" ? "" : "mm"}`}</small>
                 </label>;
               })}
             </div>
             <small>Clear a link to keep its last value. Unlink an existing driver before assigning another.</small>
-          </>}
         </fieldset>
       </div>
     </div>}

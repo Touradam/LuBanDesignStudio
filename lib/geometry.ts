@@ -5,6 +5,13 @@ import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
 import { boundaryPaths, EvaluatedScene, resolveSupport } from "./support";
+import { Matrix4, Vector3 } from "three";
+import { datums, instanceId, instances } from "./patterns";
+import { edgeState } from "./reference-schema";
+import { resolveReference } from "./references";
+import { placement, rows } from "./placement";
+import type { RepeatStep } from "./repetition";
+import type { Pattern } from "./features";
 
 export type SceneData = EvaluatedScene;
 export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
@@ -112,7 +119,8 @@ export class Geometry {
       try {
         // A linked pad can itself be a terminal output. Check all outputs of
         // bound snapshots, including those beyond the undo cursor.
-        await this.evaluate(revision.project, generation, !revision.project.bindings.length);
+        await this.evaluate(revision.project, generation, !revision.project.bindings.length &&
+          !revision.project.features.some(f => f.kind === "pattern"));
         this.check(generation);
       } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
     }
@@ -127,6 +135,8 @@ export class Geometry {
     const sketches = new Map(project.sketches.map(s => [s.id, s]));
     const states = new Map<string, Solid>();
     const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
+    for (const f of project.features) if (f.kind === "pattern")
+      for (const ref of datums(f.spec)) required.add(edgeState(ref));
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
     for (const tip of tips.values()) if (!history || /^(modify|combine|finish|revolve|turn):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
@@ -148,6 +158,15 @@ export class Geometry {
         } catch (err) {
           throw Error(`${s.name} on ${bodies.get(ref.body)?.name ?? ref.body}: ${message(err)}`);
         }
+        continue;
+      }
+      if (f.kind === "pattern") {
+        if (datums(f.spec).some(r => !states.has(edgeState(r)))) await this.flush(jobs, states, generation);
+        this.check(generation);
+        try { planPattern(project, scene, states, f); }
+        catch (err) { throw Error(`${f.name}: ${message(err)}`); }
+        const id = featureId(f);
+        if ("body" in f && required.has(id)) jobs.set(id, { recipe: scene.programs.get(id)!, name: f.name });
         continue;
       }
       if (f.kind !== "body" && !("output" in f) && !("body" in f)) continue;
@@ -175,6 +194,10 @@ export class Geometry {
             : f.kind === "revolve" ? revolution(scene.basis(source), source, region, f.parameters)
             : { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region };
         } catch (err) { throw Error(`${name}: ${message(err)}`); }
+      } else if (p.shape.kind === "Instance") {
+        const output = scene.programs.get(featureId(f));
+        if (!output) throw Error(`${p.name}: missing pattern output.`);
+        recipe = output;
       } else {
         if (p.shape.kind === "Extrusion" || p.shape.kind === "Revolution") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
@@ -224,4 +247,37 @@ export class Geometry {
     }
     while (this.cache.size > 96) this.cache.delete(this.cache.keys().next().value!);
   }
+}
+
+function planPattern(project: Project, scene: EvaluatedScene, states: Map<string, Solid>, f: Pattern) {
+  const input = f.inputs[0], prior = scene.programs.get(input);
+  if (!prior) throw Error("Missing pattern input.");
+  const source = placement(project.parts.find(p => p.id === ("seed" in f ? f.seed : f.body))!);
+  const list = instances(f.spec, source, "seed" in f ? new Matrix4() : source, (ref, kind) => {
+    const solid = states.get(edgeState(ref));
+    if (!solid) throw Error("Missing historical datum.");
+    const result = resolveReference(ref, project, new Map([[ref.body, solid]]));
+    if (result.status !== "resolved") throw Error(`Reference is ${result.status}. Reselect it.`);
+    const e = result.element, matrix = placement(project.parts.find(p => p.id === ref.body)!);
+    const point = new Vector3(), direction = new Vector3();
+    if (kind === "plane" && e.kind === "face" && e.type === "plane" && e.normal) {
+      point.fromArray(e.centroid);
+      direction.fromArray(e.normal);
+    } else if (kind === "axis" && e.kind === "face" && e.axis) {
+      point.fromArray(e.axis.point);
+      direction.fromArray(e.axis.direction);
+    } else if (kind !== "plane" && e.kind === "edge" && e.type === "line" && e.start && e.end) {
+      point.fromArray(e.start);
+      direction.fromArray(e.end).sub(point);
+    } else throw Error("Select a supported plane, straight edge or cylindrical axis.");
+    if (direction.length() < 1e-8) throw Error("Degenerate direction.");
+    if (kind !== "plane" && direction.toArray().find(x => Math.abs(x) > 1e-9)! < 0) direction.negate();
+    return { point: point.applyMatrix4(matrix), direction: direction.transformDirection(matrix) };
+  });
+  const append = (key: string, step: RepeatStep) => scene.programs.set(key, prior.kind === "Chain" ?
+    { ...prior, steps: [...prior.steps, step] } : { kind: "Chain", root: input, base: prior, steps: [step] });
+  if (f.operation === "copies") for (const { slot } of list) {
+    const target = instanceId(f.target, slot);
+    append(`body:${target}`, { input, target, operation: "copy", slot, placement: rows(source), instances: list });
+  } else append(featureId(f), { input, target: f.target, operation: f.operation, generator: f.generator, instances: list });
 }
