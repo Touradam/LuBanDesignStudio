@@ -10,9 +10,12 @@ import {
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
-import { primitives, type Shape } from "../lib/model";
+import { message, primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
-import { bodySteps, displayed, stepLimit, type Combine, type Sweep } from "../lib/features";
+import { bodySteps, displayed, stepLimit, type Combine, type Finish, type Sweep } from "../lib/features";
+import { finishingEdge } from "../lib/references";
+import { edgeLimit, type EdgeRef } from "../lib/reference-schema";
+import { finishModes } from "../components/finish/details";
 import { canSketch, resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
 
@@ -20,6 +23,7 @@ const Viewport = dynamic(() => import("../components/viewport"), { ssr: false })
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
 const ExtrudeStudio = dynamic(() => import("../components/extrude/studio"), { ssr: false });
 const CombineStudio = dynamic(() => import("../components/combine/studio"), { ssr: false });
+const FinishStudio = dynamic(() => import("../components/finish/studio"), { ssr: false });
 const tools = [
   ["select", "Select", MousePointer2, "V"], ["translate", "Move", Move3D, "M"], ["rotate", "Rotate", Rotate3D, "R"],
 ] as const;
@@ -87,8 +91,22 @@ export default function Studio() {
   }
   const [extrusion, setExtrusion] = useState<{ initial: Sketch; existing?: Sweep }>();
   const [combining, setCombining] = useState<{ existing?: Combine }>();
+  const [finishing, setFinishing] = useState<{ operation: Finish["operation"]; existing?: Finish; initial: EdgeRef[] }>();
   const flat = !["Perspective", "Isometric"].includes(view);
   const locked = e.busy || !!e.preview;
+  function finish(operation: Finish["operation"], existing?: Finish) {
+    if (locked) return;
+    if (!existing && !e.project.parts.some(p => p.group !== "Archive")) return e.setError("Create a solid first.");
+    if (!existing && bodySteps(e.project.features).length >= stepLimit)
+      return e.setError(`This project already has ${stepLimit} modification steps.`);
+    const picks = existing ? [] : e.picks.filter(p => p.element.kind === "edge");
+    if (new Set(picks.map(p => p.body)).size > 1) return e.setError("Select edges on one target body only.");
+    if (picks.length > edgeLimit) return e.setError(`Select at most ${edgeLimit} edges.`);
+    try {
+      const initial = picks.map(p => finishingEdge(e.project, p.body, e.scene.get(p.body)!.topology, p.element));
+      e.setError(""); setMenu(false); setFinishing({ operation, existing, initial });
+    } catch (err) { e.setError(message(err)); }
+  }
   function combine(existing?: Combine) {
     if (locked) return;
     if (!existing && e.project.parts.filter(p => p.group !== "Archive").length < 2)
@@ -131,7 +149,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (sketch || extrusion || combining || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (sketch || extrusion || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -162,6 +180,13 @@ export default function Studio() {
     return () => window.removeEventListener("keydown", shortcut);
   });
 
+  if (finishing) return <FinishStudio editor={e} {...finishing} close={applied => {
+    setFinishing(undefined);
+    if (applied) {
+      e.changeMode("body"); setView("Perspective");
+      setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
+    } else e.setError("");
+  }} />;
   if (combining) return <CombineStudio editor={e} {...combining} close={applied => {
     setCombining(undefined);
     if (applied) {
@@ -232,7 +257,7 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} /></aside>}
       <section className="viewport" aria-label="Model viewport">
         <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} memory={camera} />
         <div className="rail">
@@ -254,6 +279,10 @@ export default function Studio() {
           <div className="divider" />
           <button title="Extrude (E)" onClick={() => start()}><Layers3 />Extrude</button>
           <button title="Combine bodies" onClick={() => combine()}><Blend />Combine</button>
+          {(["fillet", "chamfer"] as const).map(op => {
+            const { title, Icon } = finishModes[op];
+            return <button key={op} title={`${title} selected edges`} onClick={() => finish(op)}><Icon />{title}</button>;
+          })}
           {(Object.keys(primitives) as Shape["kind"][]).map(kind => {
             const Icon = icons[kind];
             return <button key={kind} title={`Add ${kind}`} onClick={() => void e.add(kind)}><Icon />{kind}</button>;
@@ -273,7 +302,7 @@ export default function Studio() {
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
-      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} /></aside>}
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} /></aside>}
     </div>
     <Timeline editor={e} />
     {e.error && <div className="notice" role="alert">{e.error}

@@ -1,0 +1,30 @@
+.finish-mode header strong { font-size: 16px; margin-right: 10px; }
+.finish-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-width: 0; }
+.finish-views section + section { border-left: 1px solid var(--color-line); }
+.finish-views section > strong { position: absolute; top: 18px; left: 20px; color: #34465a; font-size: 14px; pointer-events: none; }
+.finish-options { position: static; width: clamp(296px, 23vw, 350px); box-shadow: none; border-left: 1px solid var(--color-line); }
+.finish-options .section { font-size: 13px; overflow-wrap: anywhere; }
+.finish-options label { display: grid; gap: 6px; font-weight: 550; margin-bottom: 6px; }
+.finish-options label:not(:first-child) { margin-top: 14px; }
+.finish-options .control, .finish-options .numeric { width: 100%; min-width: 0; font-weight: 450; height: 36px; }
+.finish-options .numeric { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.finish-options .numeric input { text-align: left; flex: 1; min-width: 0; }
+.finish-options [role=alert] { color: #a42c21; line-height: 1.6; }
+.finish-options .propagation { color: var(--color-accent-ink); background: var(--color-accent-soft); padding: 8px; border-radius: 6px; }
+.finish-edge { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; padding: 8px; border-radius: 6px; }
+.finish-edge span { min-width: 0; }
+.finish-edge small { display: block; margin-top: 3px; }
+.finish-edge:hover, .finish-edge:focus-visible { background: #edf6fc; }
+.finish-edge[aria-pressed=true] { background: var(--color-accent-soft); }
+.finish-options summary { margin-top: 8px; cursor: pointer; color: #365571; font-weight: 550; padding: 8px 0; }
+@media (max-width: 1080px) {
+  .finish-views { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .finish-views section + section { border-top: 1px solid var(--color-line); border-left: none; }
+  .finish-options .section { padding: 12px; }
+}
+@media (max-width: 650px) {
+  .finish-mode .workspace { flex-direction: column; }
+  .finish-views { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 1fr; min-height: 0; }
+  .finish-options { width: 100%; height: 54%; border-top: 1px solid var(--color-line); }
+  .finish-mode .plane-tag { display: none; }
+}

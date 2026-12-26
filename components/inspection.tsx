@@ -5,8 +5,10 @@ import type { Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
 import { canSketch, unsupported } from "../lib/support";
 import { Button } from "./ui/button";
+import type { OpenFinish } from "./finish/details";
+import { edgeSchema } from "../lib/reference-schema";
 
-export function Inspection({ editor, onFace }: { editor: Editor; onFace: () => void }) {
+export function Inspection({ editor, onFace, finish }: { editor: Editor; onFace: () => void; finish: OpenFinish }) {
   const { project, picks, factor, units } = editor;
   const items = picks.map(p => ({ ...p, part: project.parts.find(b => b.id === p.body)! }));
   const last = items.at(-1);
@@ -35,6 +37,11 @@ export function Inspection({ editor, onFace }: { editor: Editor; onFace: () => v
     <p className="font-semibold capitalize">{type} · {e.kind}</p>
     <p>{part.name} · {source ? `Extrusion from ${source.name}` : part.shape.kind}</p>
     <p className="hint">{ref ? `Role: ${ref.roles.join(" + ")}` : "Runtime only · no unique persistent role"}</p>
+    {e.kind === "edge" && (items.every(i => i.body === part.id && edgeSchema.safeParse(i.ref).success)
+      ? <div className="flex gap-2 mt-2">
+        <Button size="sm" variant="outline" onClick={() => finish("fillet")}>Fillet selection</Button>
+        <Button size="sm" variant="outline" onClick={() => finish("chamfer")}>Chamfer selection</Button>
+      </div> : <p className="hint">Finishing requires uniquely identified straight edges or full rims on one body.</p>)}
     {items.length === 1 && e.kind === "face" && (canSketch(ref)
       ? <Button className="mt-3 w-full" variant="default" disabled={!!editor.preview} onClick={onFace}>Create Sketch on Face</Button>
       : <p className="hint mt-2">{unsupported}</p>)}

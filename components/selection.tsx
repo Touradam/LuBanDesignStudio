@@ -3,17 +3,19 @@ import { useThree } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import { Mesh, Vector3 } from "three";
 import type { Solid } from "../lib/kernel";
-import { pick, type Pick } from "../lib/picking";
+import { pick, type Pick as Hit } from "../lib/picking";
 import type { Element } from "../lib/topology";
 import type { Editor } from "./use-editor";
 
-export function Picking({ editor, hover }: { editor: Editor; hover: (item?: Pick) => void }) {
+type SelectionContext = Pick<Editor, "mode" | "busy" | "preview" | "scene" | "pick">;
+export function Picking({ editor, hover }: { editor: SelectionContext; hover: (item?: Hit) => void }) {
   const { camera, scene, gl } = useThree();
   const scan = useEffectEvent((event: PointerEvent, select: boolean) => {
     const { mode } = editor;
     if (mode === "body" || editor.busy || editor.preview) return;
     const bounds = gl.domElement.getBoundingClientRect();
-    const meshes = scene.children.filter((obj): obj is Mesh => obj instanceof Mesh && !!obj.userData.body);
+    const meshes: Mesh[] = [];
+    scene.traverseVisible(obj => { if (obj instanceof Mesh && obj.userData.body) meshes.push(obj); });
     const hit = pick(mode, camera, meshes, editor.scene, event.clientX - bounds.left, event.clientY - bounds.top,
       bounds.width, bounds.height, event.pointerType === "touch" ? 14 : 8);
     if (select) {
@@ -63,8 +65,8 @@ export function Picking({ editor, hover }: { editor: Editor; hover: (item?: Pick
 // Draw only the face's own triangles, including the exact trim of the
 // display mesh. Avoid uploading the entire body again for every selection.
 const ignore = () => null;
-export const Highlight = memo(function Highlight({ solid, element: e, hover = false }:
-  { solid: Solid; element: Element; hover?: boolean }) {
+export const Highlight = memo(function Highlight({ solid, element: e, hover = false, reveal = false }:
+  { solid: Solid; element: Element; hover?: boolean; reveal?: boolean }) {
   const color = hover ? "#087fac" : "#ff641e";
   const points = useMemo(() => {
     if (e.kind !== "edge") return [];
@@ -83,7 +85,7 @@ export const Highlight = memo(function Highlight({ solid, element: e, hover = fa
     return result;
   }, [solid, e]);
   if (e.kind === "edge") return <Line points={points} lineWidth={hover ? 3 : 5} color={color}
-    depthWrite={false} renderOrder={5} raycast={ignore} />;
+    depthWrite={false} depthTest={!reveal} renderOrder={5} raycast={ignore} />;
   if (e.kind === "vertex") return <points renderOrder={6} raycast={ignore}>
     <bufferGeometry><bufferAttribute attach="attributes-position" args={[new Float32Array(e.point), 3]} /></bufferGeometry>
     <pointsMaterial color={color} size={hover ? 9 : 13} sizeAttenuation={false} depthWrite={false} />

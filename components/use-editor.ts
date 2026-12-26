@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
-import { bodySteps, displayed, featureId, ownerOf, sourceId, type Combine, type ExtrudeFeature, type Modification } from "../lib/features";
+import { bodySteps, displayed, featureId, ownerOf, sourceId, type Combine, type ExtrudeFeature, type Finish, type Modification } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import { EvaluatedScene } from "../lib/support";
 import { captureReference, resolveReference, type Reference } from "../lib/references";
@@ -10,7 +10,7 @@ import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  addBody, putCombine, putExtrusion, putModification, putSketch, replace, zero, type Document, type Part, type Project,
+  addBody, putCombine, putExtrusion, putFinish, putModification, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
@@ -241,6 +241,8 @@ export function useEditor() {
         putModification(project, feature)), { id: feature.body, fit: true }),
     combine: (feature: Combine) => transact(() => commit(state.doc, `Combine: ${feature.name}`.slice(0, 64),
       putCombine(project, feature)), { id: feature.body, fit: true }),
+    finish: (feature: Finish) => transact(() => commit(state.doc, `Finish: ${feature.name}`.slice(0, 64),
+      putFinish(project, feature)), { id: feature.body, fit: true }),
     restoreTool: (part: Part) => transact(() => commit(state.doc, "Restore tool", {
       ...replace(project, { ...part, visible: true }),
       features: project.features.map(f => f.kind === "combine" && f.tool === part.id ? { ...f, keepTool: true } : f),

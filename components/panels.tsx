@@ -10,6 +10,7 @@ import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
 import { bodySteps, consumed, displayed, featureId, orderFeatures, ownerOf, sourceId, type Combine, type Sweep } from "../lib/features";
 import { operations, stateName, Volumes } from "./combine/details";
+import { finishModes, FinishMetrics, type OpenFinish } from "./finish/details";
 import { extents } from "../lib/placement";
 import { Inspection } from "./inspection";
 
@@ -65,8 +66,9 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
   </>;
 }
 
-type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void; combine: (f?: Combine) => void };
-export function Explorer({ editor: e, close, editSketch, start, combine }: FeatureActions & { editor: Editor; close: () => void }) {
+type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void;
+  combine: (f?: Combine) => void; finish: OpenFinish };
+export function Explorer({ editor: e, close, editSketch, start, combine, finish }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -109,7 +111,14 @@ export function Explorer({ editor: e, close, editSketch, start, combine }: Featu
                 active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
             </div>
             {steps.map(f => {
-              if (f.kind === "finish") return <div className="sketch-row ml-4" key={featureId(f)}>{f.name}</div>;
+              if (f.kind === "finish") {
+                const { Icon, title } = finishModes[f.operation];
+                return <div className="sketch-row ml-4" key={featureId(f)}>
+                  <button aria-label={`Edit finish ${f.name}`} onClick={() => finish(f.operation, f)}>
+                    <Icon size={15} /><span>{f.name}<small>{title} · {+(f.size / e.factor).toPrecision(8)} {e.units}</small></span>
+                  </button>
+                </div>;
+              }
               if (f.kind === "combine") {
                 const tool = e.project.parts.find(p => p.id === f.tool)!;
                 return <div className="sketch-row ml-4" key={featureId(f)}>
@@ -189,7 +198,7 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
   </div>;
 }
 
-function Properties({ editor: e, part: p, start, editSketch, combine }: FeatureActions & { editor: Editor; part: Part }) {
+function Properties({ editor: e, part: p, start, editSketch, combine, finish }: FeatureActions & { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
@@ -234,10 +243,19 @@ function Properties({ editor: e, part: p, start, editSketch, combine }: FeatureA
       <Button variant="outline" onClick={() => void e.restoreTool(p)}>Restore tool</Button>
     </div>}
     {steps.map(f => {
-      if (f.kind === "finish") return <div key={featureId(f)} className="section feature-properties">
-        <h3>{f.name}<small>{f.operation}</small></h3>
-        <p>{f.edges.length} edges · {+(f.size / e.factor).toPrecision(8)} {e.units}</p>
-      </div>;
+      if (f.kind === "finish") {
+        const { Icon, title, label } = finishModes[f.operation];
+        const change = solid?.finishes?.find(c => c.id === f.target);
+        return <div key={featureId(f)} className="section feature-properties">
+          <h3><Icon />{f.name}<small>{title}</small></h3>
+          <p>{p.name} · {label}: {+(f.size / e.factor).toPrecision(8)} {e.units}</p>
+          <p className="hint" title={f.inputs[0]}>Input: {stateName(e.project, f.inputs[0])}</p>
+          <details><summary>Selected edges ({f.edges.length})</summary>
+            {f.edges.map(r => <p key={r.roles.join("|")}>{r.roles.join(" / ")}</p>)}</details>
+          {change && <FinishMetrics change={change} units={e.units} />}
+          <Button className="mt-2" variant="outline" size="sm" onClick={() => finish(f.operation, f)}>Edit {title}</Button>
+        </div>;
+      }
       if (f.kind === "combine") {
         const tool = e.project.parts.find(t => t.id === f.tool)!;
         const change = solid?.pairs?.find(c => c.id === f.target);
@@ -336,7 +354,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close, start, editSketch, onFace, combine }: FeatureActions & {
+export function Inspector({ editor: e, close, start, editSketch, onFace, combine, finish }: FeatureActions & {
   editor: Editor; close: () => void; onFace: () => void;
 }) {
   const [commands, toggle] = useState(false);
@@ -347,9 +365,9 @@ export function Inspector({ editor: e, close, start, editSketch, onFace, combine
       <IconButton title="Collapse inspector" icon={X} click={close} />
     </div>
     <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
-      <Inspection editor={e} onFace={onFace} />
+      <Inspection editor={e} onFace={onFace} finish={finish} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
-        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} />}
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} finish={finish} />}
     </div>
   </>;
 }
