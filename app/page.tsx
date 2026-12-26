@@ -4,11 +4,12 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2,
-  FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2,
+  FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2, Variable,
   Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, Save, Undo2, X,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
+import Parameters from "../components/parameters";
 import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { message, primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
@@ -71,6 +72,7 @@ export default function Studio() {
   const [right, setRight] = useState(true);
   const [drag, setDrag] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [parameters, setParameters] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
   const help = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLDialogElement>(null);
@@ -93,7 +95,7 @@ export default function Studio() {
   const [combining, setCombining] = useState<{ existing?: Combine }>();
   const [finishing, setFinishing] = useState<{ operation: Finish["operation"]; existing?: Finish; initial: EdgeRef[] }>();
   const flat = !["Perspective", "Isometric"].includes(view);
-  const locked = e.busy || !!e.preview;
+  const locked = e.busy || !!e.preview || parameters;
   function finish(operation: Finish["operation"], existing?: Finish) {
     if (locked) return;
     if (!existing && !e.project.parts.some(p => p.group !== "Archive")) return e.setError("Create a solid first.");
@@ -149,7 +151,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (sketch || extrusion || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (parameters || sketch || extrusion || combining || finishing || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -271,6 +273,9 @@ export default function Studio() {
           </select>
           <Button size="sm" variant="outline" className="create-sketch" aria-label="Create Sketch"
             disabled={locked} onClick={() => editSketch()}><PenLine size={15} /><span>Create Sketch</span></Button>
+          <Button size="sm" variant="outline" className="create-sketch" aria-label="Parameters" title="Parameters"
+            disabled={locked} onClick={() => { e.setError(""); setParameters(true); }}>
+            <Variable size={16} /><span>Parameters</span></Button>
         </div>
         {!right && <div className="right-toggle"><IconButton title="Open inspector" icon={PanelRight} click={() => panel("right")} /></div>}
         <div className="tools" inert={locked}>
@@ -298,14 +303,15 @@ export default function Studio() {
         <div className="view-caption"><span />{flat ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom</div>
         {e.busy && <div className="loading"><LoaderCircle className="animate-spin" size={16} />Building solids</div>}
         {!e.busy && !e.project.parts.length && !e.project.sketches.length && <div className="empty"><BoxSelect size={30} />Choose a solid or create a sketch</div>}
-        {e.preview && <div className="preview-bar">Preview only
+        {e.preview && !parameters && <div className="preview-bar">Preview only
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
       {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} /></aside>}
     </div>
     <Timeline editor={e} />
-    {e.error && <div className="notice" role="alert">{e.error}
+    {parameters && <Parameters editor={e} close={() => setParameters(false)} />}
+    {!parameters && e.error && <div className="notice" role="alert">{e.error}
       {e.recover && <Button variant="default" onClick={e.recover}>Recover original</Button>}
       <IconButton icon={X} title="Dismiss" click={() => e.setError("")} /></div>}
     {drag && <div className="drop" onDragLeave={() => setDrag(false)}>Drop a .luban project here</div>}

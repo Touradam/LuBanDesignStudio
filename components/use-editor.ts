@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
+import type { Binding } from "../lib/bindings";
+import type { Changes } from "../lib/parameters/edit";
 import { bodySteps, displayed, featureId, ownerOf, sourceId, type Combine, type ExtrudeFeature, type Finish, type Modification } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import { EvaluatedScene } from "../lib/support";
@@ -9,7 +11,7 @@ import { captureReference, resolveReference, type Reference } from "../lib/refer
 import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
-  commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
+  commit, commitParameters, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
   addBody, putCombine, putExtrusion, putFinish, putModification, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
@@ -18,6 +20,13 @@ type State = { doc: Document; scene: SceneData; text?: string };
 export type Tool = "select" | "translate" | "rotate";
 export type Editor = ReturnType<typeof useEditor>;
 const initial = sample();
+
+function parameterLabel(project: Project, changes: Changes) {
+  const id = changes.remove?.[0] ?? changes.edit?.[0]?.id;
+  const name = changes.create?.[0]?.name ?? changes.edit?.[0]?.name ?? project.parameters.find(p => p.id === id)?.name;
+  const verb = changes.remove?.length ? "Remove" : changes.create?.length ? "Add" : "Edit";
+  return `${verb} ${name ?? "parameters"}`.slice(0, 64);
+}
 
 function downloadFile(text: string, name: string) {
   const link = document.createElement("a");
@@ -32,6 +41,7 @@ export function useEditor() {
   const slot = useRef(new ProjectSlot());
   const [recovery, setRecovery] = useState<string | null>(null);
   const locked = useRef(false);
+  const generation = useRef(0);
   const [state, setState] = useState<State>({ doc: initial, scene: new EvaluatedScene() });
   const [preview, setPreview] = useState<State>();
   const [selected, setSelected] = useState("lid");
@@ -135,12 +145,14 @@ export function useEditor() {
   async function transact(make: () => Document, options: { id?: string; fit?: boolean; propose?: boolean; opening?: boolean } = {}) {
     if (locked.current || busy || preview || !geometry.current) return false;
     locked.current = true;
+    const request = ++generation.current;
     setBusy(true);
     setError("");
     try {
       const candidate = make();
       if (options.opening) await geometry.current.verifyHistory(candidate);
       const nextState = await regenerate(candidate, geometry.current);
+      if (request !== generation.current) return false;
       if (options.propose) {
         setPreview(nextState);
         setTool("select");
@@ -154,7 +166,7 @@ export function useEditor() {
       }
       return true;
     } catch (err) {
-      setError(message(err));
+      if (request === generation.current) setError(message(err));
       return false;
     } finally {
       locked.current = false;
@@ -223,7 +235,12 @@ export function useEditor() {
       setTool(value);
     }, snap, setSnap, units, setUnits, factor,
     mode, changeMode, multi, setMulti, picks: preview ? [] : picks, pick, lost,
-    preview, propose, approve: () => preview && apply(preview), cancel: () => setPreview(undefined),
+    preview, propose, approve: () => preview && apply(preview),
+    cancel: () => { generation.current++; setPreview(undefined); },
+    previewParameters: (changes: Changes, links: readonly Binding[]) =>
+      transact(() => commitParameters(state.doc, parameterLabel(project, changes), changes, links), { propose: true }),
+    applyParameters: (changes: Changes, links: readonly Binding[]) =>
+      transact(() => commitParameters(state.doc, parameterLabel(project, changes), changes, links)),
     add, archive, update, download, importFile, save: () => save(state),
     recover: recovery === null ? undefined : () => downloadFile(recovery, "Recovered project"),
     saveSketch: (sketch: Sketch, label: string, fit = false, replacements?: Map<string, string>) =>
