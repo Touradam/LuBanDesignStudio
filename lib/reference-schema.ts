@@ -9,10 +9,10 @@ const producer = z.discriminatedUnion("kind", [
 export const originalRole = (name: string) => name.replace(/^tool:[^:]+:[^:]+:/, "");
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier, state: z.string().regex(/^(combine:)?[a-zA-Z0-9_-]{1,64}$/).optional(),
+  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
   tools: z.array(z.strictObject({ feature: identifier, body: identifier, producer,
     operation: z.enum(["union", "subtract", "intersect"]),
-    input: z.string().regex(/^(body|extrude|modify|combine):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
+    input: z.string().regex(/^(body|extrude|modify|combine|finish):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
   generators: z.array(z.strictObject({ feature: identifier, sketch: identifier,
     operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000) })).min(1).max(16).optional(),
   producer,
@@ -20,6 +20,29 @@ export const referenceSchema = z.strictObject({
   roles: z.array(z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)).min(1).max(16),
 });
 export type Reference = z.infer<typeof referenceSchema>;
+
+const role = referenceSchema.shape.roles.element;
+export const edgeSchema = referenceSchema.extend({
+  kind: z.literal("edge"), type: z.enum(["line", "closed:circle"]), roles: z.tuple([role, role]),
+}).refine(r => r.roles[0] < r.roles[1], "Expected two distinct, ordered face roles.");
+export type EdgeRef = z.infer<typeof edgeSchema>;
+export const edgeKey = (r: EdgeRef) => [r.type, ...r.roles].join("|");
+export const edgeLimit = 64;
+export function edgeState(r: EdgeRef) {
+  if (r.state) return r.state.includes(":") ? r.state : `modify:${r.state}`;
+  return r.producer.kind === "Extrusion" ? `extrude:${r.producer.feature}` : `body:${r.body}`;
+}
+export function checkEdges(edges: EdgeRef[], body: string, input: string) {
+  if (!edges.length || edges.length > edgeLimit) throw Error(`Select 1 to ${edgeLimit} supported edges.`);
+  const keys = new Set<string>();
+  for (const r of edges) {
+    if (r.body !== body) throw Error("Select edges on one target body only.");
+    if (edgeState(r) !== input) throw Error("Edge belongs to another predecessor state. Reselect it.");
+    const key = edgeKey(r);
+    if (keys.has(key)) throw Error("Duplicate finishing edge.");
+    keys.add(key);
+  }
+}
 
 export const supportSchema = z.strictObject({
   kind: z.literal("face"),

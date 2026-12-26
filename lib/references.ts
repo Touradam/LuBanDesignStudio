@@ -1,6 +1,6 @@
 import { ownerOf, sourceId } from "./features";
 import type { Project } from "./model";
-import { originalRole, referenceSchema, type Reference } from "./reference-schema";
+import { edgeSchema, originalRole, referenceSchema, type Reference } from "./reference-schema";
 import type { Element, Topology } from "./topology";
 
 export { referenceSchema, type Reference };
@@ -38,19 +38,26 @@ function toolSources(project: Project, body: string, names?: string[]) {
     : []);
 }
 
+export function provenanceProblem(ref: Reference, project: Project) {
+  const from = producer(project, ref.body);
+  if (!from) return "missing";
+  if (JSON.stringify(ref.tools) !== JSON.stringify(toolSources(project, ref.body, ref.roles))
+    || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
+    return "incompatible";
+  if (from.kind !== ref.producer.kind) return "incompatible";
+  if (from.kind === "Extrusion" && ref.producer.kind === "Extrusion" &&
+    (from.feature !== ref.producer.feature || from.sketch !== ref.producer.sketch || from.profile !== ref.producer.profile))
+    return "missing";
+}
+
 export function resolveReference(input: unknown, project: Project, scene: ReadonlyMap<string, { topology: Topology }>): Resolution {
   const parsed = referenceSchema.safeParse(input);
   if (!parsed.success) return { status: "unsupported" };
-  const ref = parsed.data, from = producer(project, ref.body);
-  const t = scene.get(ref.body)?.topology;
-  if (!from || !t) return { status: "missing" };
-  if (ref.state !== t.state || JSON.stringify(ref.tools) !== JSON.stringify(toolSources(project, ref.body, ref.roles))
-    || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
-    return { status: "incompatible" };
-  if (from.kind !== ref.producer.kind) return { status: "incompatible" };
-  if (from.kind === "Extrusion" && ref.producer.kind === "Extrusion" &&
-    (from.feature !== ref.producer.feature || from.sketch !== ref.producer.sketch || from.profile !== ref.producer.profile))
-    return { status: "missing" };
+  const ref = parsed.data, t = scene.get(ref.body)?.topology;
+  if (!t) return { status: "missing" };
+  if (ref.state !== t.state) return { status: "incompatible" };
+  const problem = provenanceProblem(ref, project);
+  if (problem) return { status: problem };
   const candidates = t[ref.kind].filter(e => roles(t, e)?.join("|") === ref.roles.join("|"));
   if (candidates.length > 1) return { status: "ambiguous" };
   if (!candidates.length) return { status: t.face.some(f => !f.role) ? "unsupported" : "missing" };
@@ -68,4 +75,13 @@ export function captureReference(project: Project, body: string, t: Topology, e:
   if (!parsed.success) return;
   const result = resolveReference(parsed.data, project, new Map([[body, { topology: t }]]));
   return result.status === "resolved" && result.element === e ? parsed.data : undefined;
+}
+
+export function finishingEdge(project: Project, body: string, t: Topology, e: Element) {
+  if (e.kind !== "edge") throw Error("Select a mathematical edge.");
+  if (e.degenerate || e.seam || e.faces.length !== 2 || e.length <= 1e-7)
+    throw Error("Seam, degenerate and non-manifold edges cannot be finished.");
+  const ref = edgeSchema.safeParse(captureReference(project, body, t, e));
+  if (!ref.success) throw Error("Choose a straight edge or full circular rim with two unique face roles. Split or unclassified edges are unsupported.");
+  return ref.data;
 }
