@@ -4,9 +4,20 @@ import { referenceSchema, type Reference } from "./reference-schema";
 import type { Instance } from "./repetition";
 import { rows } from "./placement";
 
-export const patternSchema = z.strictObject({
+export const instanceLimit = 64;
+const count = z.int("Count must be a whole number.").min(2, "Include the seed and at least one copy.").max(instanceLimit);
+const axis = z.union([z.enum(["X", "Y", "Z"]), referenceSchema]);
+const direction = z.strictObject({
+  axis, count, spacing: z.number().min(0.001, "Spacing must be positive (at least 0.001 mm).").max(10000),
+  reverse: z.boolean(),
+});
+const mirror = z.strictObject({
   kind: z.literal("mirror"), plane: z.union([z.enum(["XY", "XZ", "YZ"]), referenceSchema]),
 });
+const linear = direction.extend({ kind: z.literal("linear"), second: direction.optional() });
+export const patternSchema = z.discriminatedUnion("kind", [mirror, linear]).refine(
+  p => p.kind !== "linear" || p.count * (p.second?.count ?? 1) <= instanceLimit,
+  `Use at most ${instanceLimit} instances including the seed.`);
 export type PatternSpec = z.infer<typeof patternSchema>;
 export type Datum = { point: Vector3; direction: Vector3 };
 type Resolve = (ref: Reference, kind: "plane" | "line" | "axis") => Datum;
@@ -24,6 +35,24 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
   const instance = (slot: string, transform: Matrix4) => ({
     slot, matrix: rows(inverse.clone().multiply(transform).multiply(source)),
   });
+  const parsed = patternSchema.safeParse(spec);
+  if (!parsed.success) throw Error(parsed.error.issues[0].message);
+  if (spec.kind === "linear") {
+    const increment = (item: z.infer<typeof direction>) => {
+      const u = typeof item.axis === "string" ? new Vector3(...axes[item.axis]) : resolve(item.axis, "line").direction.clone();
+      return u.normalize().multiplyScalar(item.spacing * (item.reverse ? -1 : 1));
+    };
+    const u = increment(spec), v = spec.second ? increment(spec.second) : new Vector3();
+    if (spec.second && Math.abs(u.dot(v)) > u.length() * v.length() * 1e-8)
+      throw Error("Choose perpendicular directions for a rectangular pattern.");
+    const list: Instance[] = [];
+    for (let j = 0; j < (spec.second?.count ?? 1); j++) for (let i = 0; i < spec.count; i++) {
+      if (!i && !j) continue;
+      const shift = u.clone().multiplyScalar(i).addScaledVector(v, j);
+      list.push(instance(`${i}_${j}`, new Matrix4().makeTranslation(shift)));
+    }
+    return list;
+  }
   const { point, direction } = typeof spec.plane === "string"
     ? { point: new Vector3(), direction: new Vector3(...axes[normal[spec.plane]]) } : resolve(spec.plane, "plane");
   const { x, y, z } = direction.clone().normalize();

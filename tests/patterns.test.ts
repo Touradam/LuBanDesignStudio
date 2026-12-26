@@ -70,3 +70,32 @@ test("Mirror: shared-face body Join, additive and subtractive feature replay", (
   near(kernel.build(holes(-20, 0, instances(mirror), "join")).volume, 76800 + 2 * Math.PI * 9 * 5);
   assert.throws(() => kernel.build(holes(0, 0, instances(mirror))), /overlap/);
 });
+
+const line = { kind: "linear", axis: "X", count: 5, spacing: 20, reverse: false } as const;
+function centers(chain: Chain, expected: [number, number][], total: number, thickness: number) {
+  const solid = adapter(k).build(chain);
+  near(solid.volume, total - expected.length * Math.PI * 9 * thickness);
+  const bores = solid.topology.face.filter(f => f.type === "cylinder" && Math.abs(f.radius! - 3) < 1e-6);
+  assert.equal(bores.length, expected.length);
+  for (const [x, y] of expected) {
+    const matches = bores.filter(f => Math.hypot(f.centroid[0] - x, f.centroid[1] - y) < 1e-6);
+    assert.equal(matches.length, 1, `${x},${y}`);
+    near(matches[0].area, Math.PI * 6 * thickness);
+  }
+  assert.equal(k.shapeCount, 0);
+}
+test("Linear: five holes including the seed; rectangular grid retains stable column/row identities", () => {
+  centers(holes(-40, 0, instances(line)), [-40, -20, 0, 20, 40].map(x => [x, 0]), 76800, 8);
+  const grid = { ...line, count: 4, spacing: 25, second: { axis: "Y", count: 3, spacing: 20, reverse: true } } as const;
+  const list = instances(grid);
+  assert.equal(list[3].slot, "0_1");
+  assert.equal(instances({ ...grid, count: 5 })[4].slot, "0_1");
+  centers(holes(-37.5, 20, list), [-37.5, -12.5, 12.5, 37.5].flatMap(x =>
+    [20, 0, -20].map(y => [x, y] as [number, number])), 76800, 8);
+});
+test("Linear: noninteger, empty, excessive, parallel and overlapping patterns fail", () => {
+  for (const count of [0, 1, 1.5, 65]) assert.throws(() => instances({ ...line, count }));
+  assert.throws(() => instances({ ...line, spacing: 0 }), /positive/);
+  assert.throws(() => instances({ ...line, second: { axis: "X", count: 2, spacing: 20, reverse: true } }), /perpendicular/);
+  assert.throws(() => adapter(k).build(holes(-40, 0, instances({ ...line, spacing: 5 }))), /overlaps/);
+});

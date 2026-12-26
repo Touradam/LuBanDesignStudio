@@ -2,7 +2,8 @@ import type { OcctKernel, ShapeHandle } from "occt-wasm";
 import { booleanResult, preciseBounds, volume } from "./boolean";
 import { evolveFaces, transformInstance } from "./provenance";
 
-export const instanceLimit = 64;
+import { instanceLimit } from "./patterns";
+
 export type Instance = { slot: string; matrix: number[] };
 type Common = { input: string; target: string; instances: Instance[] };
 export type RepeatStep = Common & (
