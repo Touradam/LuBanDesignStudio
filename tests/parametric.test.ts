@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { test } from "node:test";
 import type { Constraint, Dimension } from "../lib/constraint-schema";
 import { active, draw, record, translate, travel } from "../lib/drawing";
@@ -25,7 +26,7 @@ test("v2 retains every revision, archived geometry, placements, IDs and storage 
   const starter = sample();
   const first = commit(starter, "Legacy rectangle", putSketch(current(starter), plain));
   const doc = jump(commit(first, "Renamed", putSketch(current(first), { ...plain, name: "After" })), first.index);
-  const text = JSON.stringify({ ...doc, format: "luban/2" }, (k, v) => k === "constraints" ? undefined : v);
+  const text = JSON.stringify(legacyDocument(doc, 2), (k, v) => k === "constraints" ? undefined : v);
   const map = new Map([[phaseTwoKey, text]]);
   const store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v) };
   const slot = new ProjectSlot();
@@ -37,7 +38,7 @@ test("v2 retains every revision, archived geometry, placements, IDs and storage 
   const edited = settle({ sketch: current(migrated).sketches[0], drives: [translate(entities[0], [2, 3])] });
   assert.deepEqual(edited.sketch.entities.slice(1), entities.slice(1));
   assert.equal(edited.analysis.dof, 16);
-  assert.throws(() => decode(JSON.stringify({ ...doc, format: "luban/2" })));
+  assert.throws(() => decode(JSON.stringify(legacyDocument(doc, 2))));
 });
 
 test("native dimensions and every revision are checked, including inactive and archived sketches", () => {

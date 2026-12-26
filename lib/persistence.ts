@@ -1,4 +1,4 @@
-import { combineKey, constrainedKey, decode, extrusionKey, faceKey, legacyKey, modificationKey, phaseTwoKey, storageKey } from "./model";
+import { combineKey, constrainedKey, decode, extrusionKey, faceKey, finishKey, legacyKey, modificationKey, phaseTwoKey, storageKey } from "./model";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
@@ -13,7 +13,7 @@ export class ProjectSlot {
 
   read(store: Store) {
     this.expected = store.getItem(storageKey);
-    this.raw = this.expected ?? store.getItem(combineKey) ?? store.getItem(modificationKey) ?? store.getItem(faceKey)
+    this.raw = this.expected ?? store.getItem(finishKey) ?? store.getItem(combineKey) ?? store.getItem(modificationKey) ?? store.getItem(faceKey)
       ?? store.getItem(extrusionKey) ?? store.getItem(constrainedKey)
       ?? store.getItem(phaseTwoKey) ?? store.getItem(legacyKey);
     this.legacy = this.expected === null && this.raw !== null;

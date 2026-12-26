@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import type { Browser, Page } from "playwright-core";
 import { addBody, box, commit, current, decode, encode, extrusionKey, putExtrusion, putSketch, storageKey, zero } from "../lib/model";
 import { blank } from "../lib/sample";
@@ -29,11 +30,11 @@ export async function faceWorkflow(browser: Browser, url: string) {
     entities, constraints: automatic("rectangle", entities.slice(0, 4), [0, 0]) });
   const model = putExtrusion(drawn, { kind: "extrude", target: "pad", inputs: ["sketch:base"],
     profile: regions(entities)[0].ref, parameters: { mode: "one-sided", depth: 20, direction: "positive" }, output: "plate" }, parent);
-  const raw = JSON.stringify({ ...commit(doc, "Plate", model), format: "luban/4" });
+  const raw = JSON.stringify(legacyDocument(commit(doc, "Plate", model), 4));
   await page.addInitScript(([key, text]) => localStorage.setItem(key, text), [extrusionKey, raw]);
   await page.goto(url); await wait("Saved locally");
   assert.equal(await page.evaluate(key => localStorage.getItem(key), extrusionKey), raw);
-  assert.equal((await saved()).format, "luban/8");
+  assert.equal((await saved()).format, "luban/9");
 
   async function pickTop(height: number, expected: string) {
     await input("Camera view").selectOption("Top");
@@ -93,7 +94,7 @@ export async function faceWorkflow(browser: Browser, url: string) {
   const start = performance.now();
   await page.locator("input[type=file]").setInputFiles({ name: "pin.luban", mimeType: "application/json", buffer });
   await button("Edit extrusion Pin").waitFor();
-  console.log("Fresh-context v8 file open to dependent feature ms", Math.round(performance.now() - start));
+  console.log("Fresh-context file open to dependent feature ms", Math.round(performance.now() - start));
   assert.deepEqual(await saved(), before);
   await click("Edit extrusion Plate"); await input("Extrusion depth").fill("50");
   await click("Apply extrusion"); await wait("Depth: 50 mm");
@@ -135,6 +136,6 @@ export async function faceWorkflow(browser: Browser, url: string) {
   assert.ok(Math.abs(rect.ratio - 5) < 1e-4);
   assert.equal(await page.locator(".canvas-error").count(), 0);
   assert.deepEqual(errors, []);
-  console.log("Face: v4 slot, perforated cap, constrained UV circle, rollback, v8 reopen, depth replay and inclined wall passed");
+  console.log("Face: v4 slot, perforated cap, constrained UV circle, rollback, native reopen, depth replay and inclined wall passed");
   await page.close();
 }

@@ -36,7 +36,7 @@ async function nativeRoundTrip(page: Page) {
   await page.locator(".empty").waitFor();
   const start = performance.now();
   await open(bytes);
-  console.log("Mixed v8 download to reopened history ms", Math.round(performance.now() - start));
+  console.log("Mixed native download to reopened history ms", Math.round(performance.now() - start));
   const result = (depth: number) => page.locator(".combine-volumes").getByText(`${(120000 + 860 * Math.PI - 200 * depth)
     .toLocaleString("en", { maximumSignificantDigits: 9 })} mm³`, { exact: true }).waitFor();
   await button("Select output A").click();

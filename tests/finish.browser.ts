@@ -38,7 +38,7 @@ async function roundTrip(page: Page) {
   await page.locator(".empty").waitFor();
   const start = performance.now();
   await open(raw);
-  console.log("Finished v8 reopen to verified history ms", Math.round(performance.now() - start), "bytes", raw.length);
+  console.log("Finished native reopen to verified history ms", Math.round(performance.now() - start), "bytes", raw.length);
   await verify(100);
   await button("Edit source sketch").click();
   await page.locator(".dim-label").getByText("100 mm", { exact: true }).dblclick();

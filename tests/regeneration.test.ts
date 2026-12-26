@@ -1,5 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { OcctKernel } from "occt-wasm";
 import { execute } from "../lib/commands";
 import { ownerOf, type ExtrudeFeature } from "../lib/features";
@@ -194,10 +195,10 @@ test("bounded cache, stale job rejection and ordered replay under repeated drivi
   assert.equal(delayed.cacheSize, 0);
 });
 
-test("luban/3 to luban/8 preserves constrained revisions, archived content and original storage on success or failure", () => {
+test("luban/3 to luban/9 preserves constrained revisions, archived content and original storage on success or failure", () => {
   const a = commit(base, "Draw", putSketch(current(base), drawing));
   const doc = jump(commit(a, "Resize", putSketch(current(a), { ...resize(drawing, 150), archived: true })), a.index);
-  const raw = JSON.stringify({ ...doc, format: "luban/3" });
+  const raw = JSON.stringify(legacyDocument(doc, 3));
   const slots = new Map([[constrainedKey, raw]]);
   const store = { getItem: (key: string) => slots.get(key) ?? null,
     setItem: (key: string, value: string) => { slots.set(key, value); } };
@@ -208,8 +209,8 @@ test("luban/3 to luban/8 preserves constrained revisions, archived content and o
   reader.accept();
   reader.write(store, encode(migrated));
   assert.equal(slots.get(constrainedKey), raw);
-  assert.equal(decode(slots.get(storageKey)!).format, "luban/8");
-  const invalid = JSON.stringify({ ...commit(base, "Extrusion", project), format: "luban/3" });
+  assert.equal(decode(slots.get(storageKey)!).format, "luban/9");
+  const invalid = JSON.stringify(legacyDocument(commit(base, "Extrusion", project), 3));
   const failed = new ProjectSlot();
   assert.throws(() => failed.read({ ...store, getItem: key => key === constrainedKey ? invalid : null }));
   assert.equal(failed.raw, invalid);

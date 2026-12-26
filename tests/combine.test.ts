@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { Vector3 } from "three";
@@ -163,8 +164,8 @@ test("v7 migration preserves input states, operation edits, retention and dimens
   const history = projects.reduce((doc, p, i) => commit(doc, `Step ${i}`, p), blank());
   const raw = encode(history);
   assert.doesNotMatch(raw, /"(indices|positions|topology|handle|matrix|toolMesh)"/);
-  assert.throws(() => decode(raw.replace("luban/8", "luban/6")), /Combine requires/);
-  assert.deepEqual(decode(raw.replace("luban/8", "luban/7")), history);
+  assert.throws(() => decode(JSON.stringify(legacyDocument(history, 6))), /Combine requires/);
+  assert.deepEqual(decode(JSON.stringify(legacyDocument(history, 7))), history);
   const loaded = decode(raw);
   assert.deepEqual(loaded, history);
   await engine.verifyHistory(loaded);

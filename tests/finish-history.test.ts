@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { box, combineKey, commit, current, cylinder, decode, encode, jump, projectSchema, putFinish, replace,
@@ -125,12 +126,12 @@ test("one rim selection reports the full OCCT tangent contour and surviving plan
   }
 });
 
-test("v7 slot and primitive rounds survive migration; v8 validates inactive edges and exact revisions", async () => {
+test("v7 slot and primitive rounds survive migration; v8 finishes retain inactive edges and exact revisions", async () => {
   const engine = evaluator(k);
   const base = assembly(plate, part("B", cylinder(10, 40)), part("C", box(20, 20, 20, 2)));
   const cut = combine(base, "subtract");
   const legacy = commit(commit(blank(), "Base", base), "Cut", cut);
-  const raw = encode(legacy).replace("luban/8", "luban/7");
+  const raw = JSON.stringify(legacyDocument(legacy, 7));
   const slots = new Map([[combineKey, raw]]);
   const store = { getItem: (key: string) => slots.get(key) ?? null, setItem: (key: string, text: string) => slots.set(key, text) };
   const slot = new ProjectSlot();
@@ -148,7 +149,8 @@ test("v7 slot and primitive rounds survive migration; v8 validates inactive edge
   const doc = steps.reduce((d, p, i) => commit(d, `Finish ${i}`, p), legacy);
   const text = encode(doc);
   assert.doesNotMatch(text, /"(indices|handle|triangle|edgeIndex|positions|finishFaces|hash)"/);
-  assert.throws(() => decode(text.replace("luban/8", "luban/7")), /require luban\/8/);
+  assert.throws(() => decode(JSON.stringify(legacyDocument(doc, 7))), /require luban\/8/);
+  assert.deepEqual(decode(JSON.stringify(legacyDocument(doc, 8))), doc);
   const loaded = decode(text);
   assert.deepEqual(loaded, doc);
   await engine.verifyHistory(loaded);

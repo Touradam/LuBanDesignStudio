@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { Geometry, regenerate } from "../lib/geometry";
@@ -145,7 +146,7 @@ test("direct and indirect extrusion support cycles are rejected before evaluatio
 
 test("v4 migration preserves every extrusion snapshot and storage; no inferred or injected supports", async () => {
   const doc = jump(commit(commit(base, "Plate", plateProject), "Depth", pad(plateProject, "plate", "s", 50)), 1);
-  const raw = JSON.stringify({ ...doc, format: "luban/4" });
+  const raw = JSON.stringify(legacyDocument(doc, 4));
   const slots = new Map([[extrusionKey, raw]]);
   const store = { getItem: (key: string) => slots.get(key) ?? null,
     setItem: (key: string, value: string) => { slots.set(key, value); } };
@@ -158,7 +159,7 @@ test("v4 migration preserves every extrusion snapshot and storage; no inferred o
   assert.equal(slots.get(extrusionKey), raw);
   assert.equal(slots.get(storageKey), encode(doc));
   const attached = commit(doc, "Face", await attach(plateProject, "plate", "end", "Top"));
-  assert.throws(() => decode(JSON.stringify({ ...attached, format: "luban/4" })), /cannot contain/);
+  assert.throws(() => decode(JSON.stringify(legacyDocument(attached, 4))), /cannot contain/);
   const s = current(attached).sketches.at(-1)!;
   assert.ok(s.plane === "UV");
   for (const patch of [{ body: "missing" }, { type: "cylinder" }, { faceIndex: 0 }, { roles: ["end", "start"] }]) {
@@ -181,7 +182,7 @@ test("fresh v5 graph replay keeps sketch edits, parent placement and dependent s
   const parent = current(doc).parts.find(p => p.id === "plate")!;
   step("Move", replace(current(doc), { ...parent, position: [5, 6, 7] }));
   step("Rotate", replace(current(doc), { ...parent, position: [5, 6, 7], rotation: [90, 0, 0] }));
-  const raw = JSON.stringify({ ...doc, format: "luban/5" });
+  const raw = JSON.stringify(legacyDocument(doc, 5));
   const slots = new Map([[faceKey, raw]]);
   const store = { getItem: (key: string) => slots.get(key) ?? null,
     setItem: (key: string, value: string) => { slots.set(key, value); } };

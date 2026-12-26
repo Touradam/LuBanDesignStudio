@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { legacyDocument } from "./legacy.fixture";
 import { chromium, type Page } from "playwright-core";
 import { commit, constrainedKey, current, decode, encode, legacyKey, phaseTwoKey, putSketch, storageKey } from "../lib/model";
 import { blank, sample } from "../lib/sample";
@@ -182,7 +183,7 @@ async function extrusion() {
   console.log("Extrusion: region picking, preview isolation, editable width/depth, draft recovery and explicit hole rebind passed");
   await page.close();
   const legacy = await browser.newPage();
-  const raw = JSON.stringify({ ...before, format: "luban/3" });
+  const raw = JSON.stringify(legacyDocument(before, 3));
   await legacy.addInitScript(([key, value]) => localStorage.setItem(key, value), [constrainedKey, raw]);
   const migrated = controls(legacy);
   await legacy.goto(url);
@@ -430,7 +431,7 @@ async function legacySketch() {
   const project = putSketch(current(starter), { ...fixture(10, true, false), id: "old", name: "Legacy",
     constraints: [], visible: true, archived: false, plane: "XZ" });
   const expected = commit(starter, "Original", project);
-  const text = JSON.stringify({ ...expected, format: "luban/2" }, (k, v) => k === "constraints" ? undefined : v);
+  const text = JSON.stringify(legacyDocument(expected, 2), (k, v) => k === "constraints" ? undefined : v);
   await page.addInitScript(({ key, text }) => localStorage.setItem(key, text), { key: phaseTwoKey, text });
   await page.goto(url);
   await wait("Saved locally");
