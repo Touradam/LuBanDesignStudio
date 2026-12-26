@@ -55,7 +55,8 @@ function Preview({ scene, project, body, target }: { scene: SceneData; project: 
       <directionalLight intensity={2} position={[4, -3, 7]} />
       <directionalLight intensity={1.3} position={[-4, 1, -3]} />
       <OrbitControls makeDefault enableDamping={false} />
-      <Bounds key={JSON.stringify([...scene.values()].map(s => s.bounds))} fit clip observe margin={1.25}>
+      <Bounds key={JSON.stringify([...scene.values()].map(s => [s.bounds, s.volume]))}
+        fit clip observe margin={1.55} maxDuration={0.08}>
         {project.parts.map(p => {
           const copy = p.shape.kind === "Instance" && p.shape.pattern === target;
           if (p.id !== body && !copy && !displayed(project.features, p)) return null;
@@ -125,6 +126,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
           bindings.push({ target: `pattern:${target}:${key}`, parameter });
           return graph.value(parameter, dimension);
         }
+        if (!values[key].trim()) throw Error(`Enter a value for ${fields[key][0]}.`);
         const v = Number(values[key]);
         return dimension === "angle" ? v * Math.PI / 180 : dimension === "length" ? v * e.factor : v;
       };
