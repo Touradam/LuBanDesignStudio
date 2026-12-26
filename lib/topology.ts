@@ -15,7 +15,7 @@ export type Edge = {
 };
 export type Vertex = { kind: "vertex"; id: number; point: Vector; edges: number[]; faces: number[] };
 export type Element = Face | Edge | Vertex;
-export type Topology = { face: Face[]; edge: Edge[]; vertex: Vertex[]; lines: Float32Array };
+export type Topology = { state?: string; face: Face[]; edge: Edge[]; vertex: Vertex[]; lines: Float32Array };
 
 function xyz({ x, y, z }: Vec3): Vector {
   if (![x, y, z].every(Number.isFinite)) throw Error("Invalid topology coordinate.");

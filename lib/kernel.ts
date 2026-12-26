@@ -1,6 +1,6 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
-import { primitiveRole, sweepRoles } from "./provenance";
+import { evolveFaces, primitiveRole, sweepRoles } from "./provenance";
 import { message, shapeSchema, type Shape } from "./model";
 import { combine, volume, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
@@ -106,7 +106,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
   };
   // Enter the next step before releasing the current one. The bounded stack
   // owns every tool, result and subshape, even when a downstream step fails.
-  function evaluate(stock: ShapeHandle, before: number, index: number): Solid {
+  function evaluate(stock: ShapeHandle, before: number, index: number, roles: Map<number, string>): Solid {
     const step = chain.steps[index];
     const last = index === chain.steps.length - 1;
     try {
@@ -117,12 +117,18 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
         const bounds = k.getBoundingBox(stock, { precise: true, useTriangulation: false });
         parameters = { direction, mode: "one-sided", depth: throughDistance(step.plane, direction, bounds) };
       } else parameters = extrusionSchema.parse(step.parameters);
-      return sweep(k, { ...step, parameters, kind: "Prism" }, tool => {
+      return sweep(k, { ...step, parameters, kind: "Prism" }, (tool, _, swept) => {
         const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
+        const next = evolveFaces(k, history, stock, tool, roles, swept, step.target);
         changes.push(change);
-        if (!last) return evaluate(history.result, change.after, index + 1);
+        if (!last) return evaluate(history.result, change.after, index + 1, next);
         const solid = readSolid(k, history.result, undefined, undefined, settings);
         solid.changes = changes;
+        solid.topology.state = step.target;
+        for (const face of solid.topology.face) {
+          const role = next.get(face.id);
+          face.role = role === "primitive" && base.kind !== "Prism" ? primitiveRole(base, face) : role;
+        }
         if (material !== undefined) {
           solid.delta = mesh(material);
           solid.original = mesh(stock);
@@ -135,15 +141,16 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
     }
   }
   const base = chain.base;
-  if (base.kind === "Prism") return withPrism(k, base, (stock, area) => {
+  if (base.kind === "Prism") return withPrism(k, base, (stock, area, roles) => {
     const initial = volume(k, stock);
     checkMeasure(initial, area * base.parameters.depth, "base volume");
-    return evaluate(stock, initial, 0);
+    return { ...evaluate(stock, initial, 0, roles), profileArea: area };
   });
   const mark = k.checkpoint();
   try {
     const stock = recipe(k, shapeSchema.parse(base));
-    return evaluate(stock, volume(k, stock), 0);
+    const roles = new Map(k.getSubShapes(stock, "face").map((_, id) => [id, "primitive"] as const));
+    return evaluate(stock, volume(k, stock), 0, roles);
   } finally { k.releaseSince(mark); }
 }
 

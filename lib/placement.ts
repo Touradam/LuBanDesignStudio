@@ -23,7 +23,12 @@ export function checkedFrame(frame: Frame): Frame {
 }
 
 export function placedFrame(part: Part, frame: Frame): Frame {
-  const m = placement(part);
+  return transformFrame(placement(part), frame);
+}
+export function bodyFrame(part: Part, frame: Frame): Frame {
+  return transformFrame(placement(part).invert(), frame);
+}
+function transformFrame(m: Matrix4, frame: Frame): Frame {
   const axis = (v: Vector) => new Vector3(...v).transformDirection(m).toArray();
   return checkedFrame({ origin: new Vector3(...frame.origin).applyMatrix4(m).toArray(),
     u: axis(frame.u), v: axis(frame.v), normal: axis(frame.normal) });

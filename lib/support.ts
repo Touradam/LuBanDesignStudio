@@ -1,15 +1,34 @@
 import { Vector3 } from "three";
-import type { Project } from "./model";
-import type { Solid } from "./kernel";
-import { checkedFrame, placedFrame } from "./placement";
+import type { Part, Project } from "./model";
+import type { Recipe, Solid } from "./kernel";
+import type { Chain } from "./boolean";
+import type { Modification } from "./features";
+import type { Region } from "./regions";
+import { bodyFrame, checkedFrame, placedFrame } from "./placement";
 import { resolveReference, type Reference } from "./references";
 import { supportSchema, type FaceSupport } from "./reference-schema";
 import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
 
-export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame };
+export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame; paths?: XY[][] };
+function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, Attachment>) {
+  if (sketch.plane !== "UV") return bodyFrame(part, frames[sketch.plane]);
+  const attachment = attachments.get(sketch.id);
+  if (!attachment) throw Error(`${sketch.name}: missing upstream sketch frame.`);
+  return sketch.support.reference.body === part.id ? attachment.body : bodyFrame(part, attachment.world);
+}
 export class EvaluatedScene extends Map<string, Solid> {
   readonly attachments = new Map<string, Attachment>();
+  readonly programs = new Map<string, Recipe>();
+  extend(part: Part, source: Sketch, region: Region, f: Modification): Chain {
+    const prior = this.programs.get(f.inputs[1]);
+    if (!prior || part.id !== f.body) throw Error(`${f.name}: missing upstream target.`);
+    const { operation, parameters, target } = f;
+    const plane = toolFrame(part, source, this.attachments);
+    const step = { operation, parameters, target, plane, region };
+    return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
+      : { kind: "Chain", base: prior, steps: [step] };
+  }
   basis(sketch: Sketch): Basis {
     if (sketch.plane !== "UV") return sketch.plane;
     const resolved = this.attachments.get(sketch.id);
@@ -21,7 +40,9 @@ export function supportLabel(project: Project, sketch: Sketch) {
   if (sketch.plane !== "UV") return sketch.plane;
   const ref = sketch.support.reference;
   const name = project.parts.find(p => p.id === ref.body)?.name;
-  const role = ref.roles[0];
+  const role = ref.roles[0].replace(/^op:[^:]+:/, "");
+  const generator = ref.generators?.[0];
+  if (generator) return `${name} · ${generator.operation} ${role.split(":")[0]}`;
   return `${name} · ${role.includes(":") ? `${role.split(":")[0]} wall` : role}`;
 }
 export const unsupported = "Sketching requires a planar face with a stable geometric reference. Select a plain box face, extrusion cap or straight wall.";
@@ -38,18 +59,21 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   if (!part) throw Error("Missing parent body.");
   if (part.group === "Archive") throw Error("Restore the supporting body from Archive.");
   const match = resolveReference(ref, project, scene);
-  if (match.status !== "resolved") throw Error(`Supporting face ${match.status}. Restore its original profile and face type.`);
+  if (match.status !== "resolved") throw Error(`Supporting face ${match.status}. It may have split or disappeared. Restore its original profile and face type.`);
   const face = match.element;
   if (face.kind !== "face" || face.type !== "plane" || !face.normal || !(face.area > 0)) throw Error(unsupported);
-  const role = ref.roles[0];
+  const role = ref.roles[0].replace(/^op:[^:]+:/, "");
   const n = new Vector3(...face.normal);
   let datum = frames.XY, u = new Vector3(1, 0, 0);
   let axis: Vector3;
   const producer = ref.producer;
-  if (producer.kind === "Extrusion") {
-    const sketch = project.sketches.find(s => s.id === producer.sketch);
+  const generator = ref.generators?.[0];
+  const source = generator?.sketch ?? (producer.kind === "Extrusion" ? producer.sketch : undefined);
+  if (source) {
+    const sketch = project.sketches.find(s => s.id === source);
     if (!sketch) throw Error("Missing source sketch.");
-    const basis = sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frames[sketch.plane];
+    const basis = generator ? toolFrame(part, sketch, sourceFrames)
+      : sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frames[sketch.plane];
     if (!basis) throw Error("Missing upstream sketch frame.");
     datum = basis;
     axis = new Vector3(...datum.normal);
@@ -79,7 +103,8 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
 
 // Only for the non-interactive overlay. Each polyline belongs to an actual
 // trimmed edge of the resolved face, including the inner wires.
-export function boundaryPaths({ face, body }: Attachment, solid: Solid): XY[][] {
+export function boundaryPaths({ face, body, paths }: Attachment, solid: Solid): XY[][] {
+  if (paths) return paths;
   const { edge, lines } = solid.topology;
   return face.edges.map(id => {
     const { offset, count } = edge[id];

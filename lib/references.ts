@@ -1,4 +1,4 @@
-import { ownerOf, sourceId } from "./features";
+import { modifications, ownerOf, sourceId } from "./features";
 import type { Project } from "./model";
 import { referenceSchema, type Reference } from "./reference-schema";
 import type { Element, Topology } from "./topology";
@@ -24,12 +24,21 @@ function roles(t: Topology, e: Element) {
 const classification = (e: Element) => e.kind === "vertex" ? "vertex"
   : e.kind === "edge" && e.closed ? `closed:${e.type}` : e.type;
 
+function generators(project: Project, body: string, names?: string[]) {
+  const ids = new Set(names?.filter(r => r.startsWith("op:")).map(r => r.split(":")[1]));
+  if (ids.size) return modifications(project.features, body).filter(f => ids.has(f.target)).map(f => ({
+    feature: f.target, sketch: sourceId(f), operation: f.operation, profile: f.profile,
+  }));
+}
+
 export function resolveReference(input: unknown, project: Project, scene: ReadonlyMap<string, { topology: Topology }>): Resolution {
   const parsed = referenceSchema.safeParse(input);
   if (!parsed.success) return { status: "unsupported" };
   const ref = parsed.data, from = producer(project, ref.body);
   const t = scene.get(ref.body)?.topology;
   if (!from || !t) return { status: "missing" };
+  if (ref.state !== t.state || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
+    return { status: "incompatible" };
   if (from.kind !== ref.producer.kind) return { status: "incompatible" };
   if (from.kind === "Extrusion" && ref.producer.kind === "Extrusion" &&
     (from.feature !== ref.producer.feature || from.sketch !== ref.producer.sketch || from.profile !== ref.producer.profile))
@@ -43,8 +52,10 @@ export function resolveReference(input: unknown, project: Project, scene: Readon
 
 export function captureReference(project: Project, body: string, t: Topology, e: Element): Reference | undefined {
   if (t[e.kind][e.id] !== e) return;
+  const names = roles(t, e);
   const parsed = referenceSchema.safeParse({ version: 1, body, producer: producer(project, body),
-    kind: e.kind, type: classification(e), roles: roles(t, e) });
+    ...(t.state && { state: t.state, generators: generators(project, body, names) }),
+    kind: e.kind, type: classification(e), roles: names });
   if (!parsed.success) return;
   const result = resolveReference(parsed.data, project, new Map([[body, { topology: t }]]));
   return result.status === "resolved" && result.element === e ? parsed.data : undefined;

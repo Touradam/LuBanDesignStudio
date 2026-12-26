@@ -1,10 +1,11 @@
 import type { Recipe, Solid } from "./kernel";
 import { current, encode, message, type Document, type Project } from "./model";
-import { orderFeatures, sourceId } from "./features";
+import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
 import type { Prism } from "./extrusion";
-import { EvaluatedScene, resolveSupport } from "./support";
+import type { Chain } from "./boolean";
+import { boundaryPaths, EvaluatedScene, resolveSupport } from "./support";
 
 export type SceneData = EvaluatedScene;
 export async function regenerate(doc: Document, engine: Pick<Geometry, "build">) {
@@ -75,9 +76,10 @@ export class Geometry {
     this.topology.clear();
   }
   get cacheSize() { return this.cache.size; }
-  async preview(recipe: Prism) {
+  async preview(recipe: Prism | Chain) {
     const generation = ++this.generation;
-    const [solid] = await this.backend.build([{ recipe, name: "Extrusion preview" }]);
+    const [solid] = await this.backend.build([{ recipe: recipe.kind === "Chain" ? { ...recipe, preview: true } : recipe,
+      name: "Extrusion preview" }]);
     this.check(generation);
     if (!solid) throw Error("Missing preview solid.");
     return solid;
@@ -99,7 +101,7 @@ export class Geometry {
   }
 
   // During import, check boundary membership (including holes) in undo/redo
-  // snapshots too. Inactive revisions only build bodies needed by supports.
+  // snapshots too. Replay modified solids even without downstream sketches.
   async verifyHistory(doc: Document) {
     const generation = ++this.generation;
     for (const [index, revision] of doc.revisions.entries()) {
@@ -118,48 +120,66 @@ export class Geometry {
     const jobs = new Map<string, Job>();
     const bodies = new Map(project.parts.map(p => [p.id, p]));
     const sketches = new Map(project.sketches.map(s => [s.id, s]));
-    const parents = new Set(project.sketches.flatMap(s => s.plane === "UV" ? [s.support.reference.body] : []));
+    const states = new Map<string, Solid>();
+    const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
+    const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
+    for (const tip of tips.values()) if (!history || tip.startsWith("modify:")) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
-      if (f.kind === "modify") throw Error(`${f.name}: this evaluator does not support solid modification.`);
       if (f.kind === "sketch") {
         const s = sketches.get(f.target);
         if (s?.plane !== "UV") continue;
         const ref = s.support.reference;
         try {
           // A face is an evaluation barrier: never resolve against a prior scene.
-          if (!scene.has(ref.body)) await this.flush(jobs, scene, generation);
+          const state = sketchInput(s);
+          if (!states.has(state)) await this.flush(jobs, states, generation);
           this.check(generation);
-          scene.attachments.set(s.id, resolveSupport(project, scene, ref, scene.attachments, s.support));
+          const parent = states.get(state);
+          if (!parent) throw Error("Missing supporting body state.");
+          const attachment = resolveSupport(project, new Map([[ref.body, parent]]), ref, scene.attachments, s.support);
+          attachment.paths = boundaryPaths(attachment, parent);
+          scene.attachments.set(s.id, attachment);
         } catch (err) {
           throw Error(`${s.name} on ${bodies.get(ref.body)?.name ?? ref.body}: ${message(err)}`);
         }
         continue;
       }
-      if (f.kind !== "body" && f.kind !== "extrude") continue;
-      const p = bodies.get(f.kind === "extrude" ? f.output : f.target);
+      if (f.kind !== "body" && f.kind !== "extrude" && f.kind !== "modify") continue;
+      const p = bodies.get(f.kind === "extrude" ? f.output : f.kind === "modify" ? f.body : f.target);
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
-      if (f.kind === "extrude") {
+      const name = f.kind === "modify" ? `${p.name} / ${f.name}` : p.name;
+      if (f.kind === "extrude" || f.kind === "modify") {
         try {
           const source = sketches.get(sourceId(f));
-          if (!source || source.archived || p.shape.kind !== "Extrusion") throw Error("Invalid extrusion dependency.");
+          if (!source || source.archived || (f.kind === "extrude" && p.shape.kind !== "Extrusion"))
+            throw Error("Invalid extrusion dependency.");
           const items = analyzed.get(source.id) ?? await this.analyze(source.entities);
           this.check(generation);
           analyzed.set(source.id, items);
-          recipe = { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region: resolveRegion(items, f.profile) };
-        } catch (err) { throw Error(`${p.name}: ${message(err)}`); }
+          const region = resolveRegion(items, f.profile);
+          recipe = f.kind === "modify" ? scene.extend(p, source, region, f)
+            : { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region };
+        } catch (err) { throw Error(`${name}: ${message(err)}`); }
       } else {
         if (p.shape.kind === "Extrusion") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
       }
-      if (!history || parents.has(p.id)) jobs.set(p.id, { recipe, name: p.name });
+      const state = featureId(f);
+      scene.programs.set(state, recipe);
+      if (required.has(state)) jobs.set(state, { recipe, name });
     }
-    await this.flush(jobs, scene, generation);
+    await this.flush(jobs, states, generation);
     this.check(generation);
+    for (const [body, tip] of tips) {
+      const solid = states.get(tip);
+      if (solid) scene.set(body, solid);
+      else if (!history) throw Error(`Missing final state for ${body}.`);
+    }
     return scene;
   }
-  private async flush(jobs: Map<string, Job>, scene: SceneData, generation: number) {
+  private async flush(jobs: Map<string, Job>, scene: Map<string, Solid>, generation: number) {
     if (!jobs.size) return;
     const missing = new Map<string, Job>();
     const entries = new Map<string, string>();

@@ -57,3 +57,30 @@ export function primitiveRole(s: Shape, f: Face) {
   const axis = f.normal.findIndex(x => Math.abs(x) > 1 - 1e-12);
   if (axis >= 0) return `${"XYZ"[axis]}${f.normal[axis] > 0 ? "+" : "-"}`;
 }
+
+// OCCT 5.28 reports unchanged shapes by identity, modified ones as
+// [input, face, count, kind, index, ...]. Never pick one child of a split.
+export function evolveFaces(k: OcctKernel, history: EvolutionData, stock: ShapeHandle, tool: ShapeHandle,
+  previous: Map<number, string>, swept: Map<number, string>, feature: string) {
+  const sources = [previous, swept];
+  const next = new Map<number, string>(), claimed = new Set<number>();
+  const maps = [stock, tool].map(h => k.subShapesIndexed(history.result, h, "face")
+    .map(id => new Set(id < 0 ? [] : [id])));
+  const records = history.modifiedIndexed;
+  for (let i = 0; i < records.length;) {
+    const input = records[i++], from = records[i++], count = records[i++];
+    for (let j = 0; j < count; j++) {
+      const kind = records[i++], to = records[i++];
+      if (kind === 4) maps[input][from].add(to);
+    }
+  }
+  maps.forEach((faces, input) => faces.forEach((indices, source) => {
+    const role = sources[input].get(source);
+    for (const id of indices) {
+      if (claimed.has(id)) next.delete(id);
+      else if (role && indices.size === 1) next.set(id, input ? `op:${feature}:${role}` : role);
+      claimed.add(id);
+    }
+  }));
+  return next;
+}
