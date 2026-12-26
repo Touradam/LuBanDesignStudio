@@ -9,6 +9,7 @@ import { checkMeasure, vector, withFace } from "./face";
 import { Vector3 } from "three";
 import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
 import { checkRevolution, type Revolution } from "./revolve";
+import { repeatSolid, type PatternChange, type Tool } from "./repetition";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
 export interface Solid {
@@ -21,6 +22,7 @@ export interface Solid {
   profileArea?: number;
   changes?: Change[];
   turns?: BodyChange[];
+  patterns?: PatternChange[];
   pairs?: BodyChange[];
   finishes?: FinishChange[];
   finishFaces?: number[];
@@ -142,8 +144,9 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
   if (!chain.steps.length || chain.steps.length > stepLimit || roots.length > chain.steps.length + 1)
     throw Error("Invalid feature count.");
   type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
-    pairs: BodyChange[]; turns?: BodyChange[]; finishes?: FinishChange[]; area?: number };
+    pairs: BodyChange[]; turns?: BodyChange[]; patterns?: PatternChange[]; finishes?: FinishChange[]; area?: number };
   const states = new Map<string, State>();
+  const generators = new Map<string, Tool>();
   function state(id: string) {
     const value = states.get(id);
     if (!value) throw Error(`Missing or out-of-order input ${id}.`);
@@ -170,9 +173,10 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       solid.profileArea = next.area;
       solid.changes = next.changes;
       solid.turns = next.turns;
+      solid.patterns = next.patterns;
       solid.pairs = next.pairs;
       solid.finishes = next.finishes;
-      solid.topology.state = "parameters" in step ? step.target : id;
+      solid.topology.state = step.operation === "copy" ? undefined : "parameters" in step ? step.target : id;
       for (const face of solid.topology.face) face.role = next.roles.get(face.id);
       if (material !== undefined && tool !== undefined) {
         solid.delta = mesh(material);
@@ -188,6 +192,14 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       return solid;
     }
     try {
+      if ("instances" in step) {
+        const seed = "generator" in step && step.generator ? generators.get(step.generator) : upstream;
+        if (!seed) throw Error("Missing additive or subtractive seed.");
+        const { handle, roles, change } = repeatSolid(k, upstream, seed, step);
+        if (step.operation === "copy")
+          return finish({ handle, roles, value: change.after, changes: [], pairs: [] });
+        return finish({ ...upstream, handle, roles, value: change.after, patterns: [...upstream.patterns ?? [], change] });
+      }
       if ("edges" in step) {
         const output = finishSolid(k, stock, roles, step, before, timing);
         const { history, change, indices } = output;
@@ -212,6 +224,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
           pairs: [...upstream.pairs, change] }, transformed.handle, material, intersection);
       }
       if ("axis" in step) return turn(k, step, (tool, _, swept) => {
+        generators.set(id, { handle: tool, roles: swept });
         const start = timing && performance.now();
         const { history, change, material } = booleanResult(k, stock, tool, step.operation,
           step.target, before, last && !!chain.preview);
@@ -228,6 +241,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
         parameters = { direction, mode: "one-sided", depth: throughDistance(step.plane, direction, bounds) };
       } else parameters = extrusionSchema.parse(step.parameters);
       return sweep(k, { ...step, parameters, kind: "Prism" }, (tool, _, swept) => {
+        generators.set(id, { handle: tool, roles: swept });
         const start = timing && performance.now();
         const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
         if (timing) timing.boolean += performance.now() - start!;

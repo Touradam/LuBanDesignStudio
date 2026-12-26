@@ -3,7 +3,7 @@ import type { Prism } from "./extrusion";
 import type { Shape, Vector } from "./model";
 import { arc, polar, world } from "./sketch";
 import type { Face } from "./topology";
-import { checkRigid } from "./placement";
+import { checkIsometry, checkRigid } from "./placement";
 import { checkMeasure } from "./face";
 import { volume } from "./boolean";
 import type { finishSolid, FinishStep } from "./finish-kernel";
@@ -85,6 +85,10 @@ export function evolveFaces(k: OcctKernel, history: EvolutionData, stock: ShapeH
 
 export function transformTool(k: OcctKernel, tool: ShapeHandle, matrix: number[], roles: Map<number, string>, before: number) {
   checkRigid(matrix);
+  return transformInstance(k, tool, matrix, roles, before);
+}
+export function transformInstance(k: OcctKernel, tool: ShapeHandle, matrix: number[], roles: Map<number, string>, before: number) {
+  checkIsometry(matrix);
   const bound = 2147483647;
   const history = k.transformWithHistory(tool, matrix, k.subShapeHashes(tool, "face", bound), bound);
   checkMeasure(volume(k, history.result), before, "rigid tool volume");

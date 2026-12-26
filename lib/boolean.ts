@@ -1,6 +1,7 @@
 import type { OcctKernel, ShapeHandle } from "occt-wasm";
 import type { Prism } from "./extrusion";
 import type { Revolution } from "./revolve";
+import type { RepeatStep } from "./repetition";
 import { checkMeasure } from "./face";
 import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
@@ -9,9 +10,10 @@ import type { FinishStep } from "./finish-kernel";
 export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region"> & { input?: string };
 export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
 export type TurnStep = Revolution & Pick<Step, "operation" | "target"> & { input: string };
-export type Action = Step | PairStep | FinishStep | TurnStep;
+export type Action = Step | PairStep | FinishStep | TurnStep | RepeatStep;
 export const actionId = (s: Action) =>
-  `${"tool" in s ? "combine" : "edges" in s ? "finish" : "axis" in s ? "turn" : "modify"}:${s.target}`;
+  `${"instances" in s ? s.operation === "copy" ? "body" : "pattern" :
+    "tool" in s ? "combine" : "edges" in s ? "finish" : "axis" in s ? "turn" : "modify"}:${s.target}`;
 export type Base = Shape | Prism | Revolution;
 export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];
   steps: Action[]; preview?: boolean };
