@@ -92,3 +92,18 @@ test("constant fillets: one long edge, four verticals, interacting corners and r
   near(apply("fillet", 3, corner.reverse()).volume, s.volume);
   near(apply("fillet", 25, along(20).slice(0, 1)).volume, 120000 - 20 * 625 * (1 - Math.PI / 4));
 }));
+
+test("equal-distance chamfers measure setbacks, bevel width and independent vertical edges", () => scoped(() => {
+  const { apply, along } = fixture();
+  const one = along(100).slice(0, 1);
+  for (const d of [0, -2, Infinity, 0.00001, 30]) assert.throws(() => apply("chamfer", d, one), /distance/);
+  const s = apply("chamfer", 2, one);
+  near(s.volume, 119800);
+  const bevel = s.topology.face.find(f => f.normal && Math.abs(Math.abs(f.normal[1]) - Math.SQRT1_2) < 1e-7)!;
+  near(bevel.bounds.ymax - bevel.bounds.ymin, 2);
+  near(bevel.bounds.zmax - bevel.bounds.zmin, 2);
+  near(bevel.area / 100, 2 * Math.SQRT2);
+  const four = apply("chamfer", 2, along(20));
+  near(four.volume, 119840);
+  assert.deepEqual(four.change.surfaces, Array(4).fill("plane"));
+}));

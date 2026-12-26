@@ -5,7 +5,7 @@ import type { EdgeRef } from "./reference-schema";
 
 export type FinishStep = {
   target: string; body: string; input: string; edges: EdgeRef[];
-  operation: "fillet"; size: number; propagation: "tangent";
+  operation: "fillet" | "chamfer"; size: number; propagation: "tangent";
 };
 export type FinishChange = {
   id: string; before: number; after: number; affected: number; surfaces: string[];
@@ -32,7 +32,8 @@ function generatedFaces(history: EvolutionData) {
 export function finishSolid(k: OcctKernel, stock: ShapeHandle, roles: Map<number, string>, step: FinishStep,
   before: number, timing?: FinishTiming) {
   const { size, edges, body, input } = step;
-  const label = "Fillet radius";
+  const round = step.operation === "fillet";
+  const label = round ? "Fillet radius" : "Chamfer distance";
   if (!Number.isFinite(size) || size < 0.001) throw Error(`${label} must be at least 0.001 mm.`);
   const start = timing && performance.now();
   const source = resolveEdges(k, stock, roles, body, input, edges);
@@ -44,7 +45,8 @@ export function finishSolid(k: OcctKernel, stock: ShapeHandle, roles: Map<number
   let history: EvolutionData;
   try {
     // One contour-building call for the whole set, never sequential retries.
-    history = k.filletWithHistory(source.solid, handles, size, hashes, bound);
+    history = round ? k.filletWithHistory(source.solid, handles, size, hashes, bound)
+      : k.chamferWithHistory(source.solid, handles, size, hashes, bound);
   } catch {
     throw Error(`${label} ${size} mm failed. Reduce the size or change the edge set. Check tangent neighbors and local clearance.`);
   }
@@ -60,7 +62,7 @@ export function finishSolid(k: OcctKernel, stock: ShapeHandle, roles: Map<number
     const face = faces[index];
     if (face === undefined || !(k.getSurfaceArea(face) > 0)) throw Error("Invalid finishing surface.");
     const type = k.surfaceType(face);
-    if (type === "cylinder") {
+    if (round && type === "cylinder") {
       const surface = k.surfaceData(face);
       if (!("radius" in surface) || Math.abs(surface.radius - size) > Math.max(1e-7, size * 1e-9))
         throw Error("Unexpected generated radius. Check local curvature.");
