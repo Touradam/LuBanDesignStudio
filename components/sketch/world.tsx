@@ -4,6 +4,7 @@ import { OrthographicCamera, MathUtils } from "three";
 import { samples } from "../../lib/drawing";
 import { frameOf, world, type Basis, type Sketch, type XY } from "../../lib/sketch";
 import type { Editor } from "../use-editor";
+import { displayed } from "../../lib/features";
 
 // Batch display segments per sketch. Never use these buffers for topology.
 export const WorldSketch = memo(function WorldSketch({ sketch, plane }: { sketch: Sketch; plane: Basis }) {
@@ -68,7 +69,7 @@ export const ProjectionLayer = memo(function ProjectionLayer({ editor, parent, .
       <directionalLight intensity={1.7} position={[2, -4, 5]} />
       {editor.project.parts.map(p => {
         const solid = editor.scene.get(p.id);
-        if (!p.visible || !solid) return null;
+        if (!displayed(editor.project.features, p) || !solid) return null;
         return <mesh key={p.id} position={p.position}
           rotation={[MathUtils.degToRad(p.rotation[0]), MathUtils.degToRad(p.rotation[1]), MathUtils.degToRad(p.rotation[2])]}>
           <bufferGeometry>

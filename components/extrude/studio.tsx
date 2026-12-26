@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDownUp, Check, Layers3, RotateCcw, SquareMinus, SquarePlus } from "lucide-react";
 import { extrusionSchema, type Extrusion, type Extent, type Prism } from "../../lib/extrusion";
-import { canRetarget, latestState, sourceId, stepLimit, type Modification, type Sweep } from "../../lib/features";
+import { bodySteps, canRetarget, displayed, latestState, sourceId, stepLimit, type Modification, type Sweep } from "../../lib/features";
 import { zero, type Part } from "../../lib/model";
 import { extents } from "../../lib/placement";
 import type { Basis, Sketch } from "../../lib/sketch";
@@ -41,7 +41,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
   const suggested = (s: Sketch) => s.plane === "UV" ? s.support.reference.body : targets.length === 1 ? targets[0].id : "";
   const [targetId, setTarget] = useState(() => edit?.body ?? suggested(initial));
   const target = targets.find(p => p.id === targetId);
-  const steps = e.project.features.filter(f => f.kind === "modify");
+  const steps = bodySteps(e.project.features);
   const [name, rename] = useState(edit?.name ?? body.name);
   const settings = existing?.parameters ?? initialSettings;
   const initialDepth = settings.mode === "through" ? initialSettings.depth : settings.depth;
@@ -140,7 +140,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
               value={targetId} onChange={ev => { setTarget(ev.target.value); e.setError(""); }}>
               <option value="" disabled>Choose a body</option>
               {targets.map(p => <option key={p.id} value={p.id}>{p.name} · {p.group}
-                {targets.filter(t => t.name === p.name).length > 1 ? ` · ${p.id}` : ""}{p.visible ? "" : " (hidden)"}</option>)}
+                {targets.filter(t => t.name === p.name).length > 1 ? ` · ${p.id}` : ""}{displayed(e.project.features, p) ? "" : " (hidden)"}</option>)}
             </select></label>}
             {edit && targetId !== edit.body && <p className="hint mb-3">Apply restores the previous target and moves this feature to {target?.name}. The sketch stays on its original support.</p>}
             <label>Feature name<input aria-label="Feature name" className="control" value={name} maxLength={64}

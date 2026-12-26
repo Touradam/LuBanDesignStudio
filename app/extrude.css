@@ -1,6 +1,10 @@
 .extrusion-tree .sketch-row > button:first-child { height: 47px; text-align: left; }
 .extrusion-tree small { display: block; overflow: hidden; text-overflow: ellipsis; }
 .feature-properties { overflow-wrap: anywhere; line-height: 1.8; }
+.combine-volumes { font-variant-numeric: tabular-nums; margin: 8px 0; }
+.combine-volumes div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 4px 0; }
+.combine-volumes div:last-child { border-top: 1px solid var(--color-line); margin-top: 5px; padding-top: 9px; font-weight: 620; }
+.combine-volumes dd { text-align: right; }
 .extrusion-mode header strong { font-size: 16px; margin-right: 10px; }
 .extrusion-views { display: grid; flex: 1; min-width: 0; grid-template-columns: 42% 58%; }
 .extrusion-views section { display: flex; flex-direction: column; min-height: 0; min-width: 0; }

@@ -35,7 +35,7 @@ export function usePreview(recipe?: Program) {
   return latest?.recipe === recipe ? latest : undefined;
 }
 
-function Surface({ data, accent }: { data: DisplayMesh; accent?: string }) {
+export function Surface({ data, accent }: { data: DisplayMesh; accent?: string }) {
   return <mesh>
     <bufferGeometry>
       <bufferAttribute attach="attributes-position" args={[data.positions, 3]} />

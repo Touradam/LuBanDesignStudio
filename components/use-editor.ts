@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { execute, parseShortcut } from "../lib/commands";
 import { Geometry, regenerate, type SceneData } from "../lib/geometry";
 import { ProjectSlot } from "../lib/persistence";
-import { featureId, modifications, ownerOf, sourceId, type ExtrudeFeature, type Modification } from "../lib/features";
+import { bodySteps, displayed, featureId, ownerOf, sourceId, type Combine, type ExtrudeFeature, type Modification } from "../lib/features";
 import { placedBounds } from "../lib/placement";
 import { EvaluatedScene } from "../lib/support";
 import { captureReference, resolveReference, type Reference } from "../lib/references";
@@ -10,7 +10,7 @@ import { samePick, type Mode, type Pick } from "../lib/picking";
 import type { Sketch } from "../lib/sketch";
 import {
   commit, current, decode, dimensions, encode, jump, maxBytes, message, primitives,
-  addBody, putExtrusion, putModification, putSketch, replace, zero, type Document, type Part, type Project,
+  addBody, putCombine, putExtrusion, putModification, putSketch, replace, zero, type Document, type Part, type Project,
 } from "../lib/model";
 import { blank, sample } from "../lib/sample";
 
@@ -120,7 +120,7 @@ export function useEditor() {
     const changed = current(next.doc);
     let reason = "";
     const restored = reset ? [] : picks.flatMap(p => {
-      if (!changed.parts.some(b => b.id === p.body && b.visible && b.group !== "Archive")) return [];
+      if (!changed.parts.some(b => b.id === p.body && displayed(changed.features, b) && b.group !== "Archive")) return [];
       if (state.scene.get(p.body) === next.scene.get(p.body)) return [p];
       const result = p.ref && resolveReference(p.ref, changed, next.scene);
       if (result?.status === "resolved") return [{ ...p, element: result.element }];
@@ -149,7 +149,7 @@ export function useEditor() {
         const nextId = options.id ?? selected;
         const next = current(nextState.doc).parts.find(p => p.id === nextId);
         setSelected(next?.id ?? "");
-        if (!next?.visible || options.fit) { isolate(false); setTool("select"); }
+        if (!next || !displayed(current(nextState.doc).features, next) || options.fit) { isolate(false); setTool("select"); }
         if (options.fit) setFrame(f => f + 1);
       }
       return true;
@@ -167,8 +167,8 @@ export function useEditor() {
   function add(kind: Part["shape"]["kind"], source?: Part) {
     const id = crypto.randomUUID();
     if (source) return transact(() => {
-      if (modifications(project.features, source.id).length)
-        throw Error("Duplicating a body with Join or Cut features is not supported. Create a New Body from its sketch.");
+      if (bodySteps(project.features, source.id).length)
+        throw Error("Duplicating a modified body is not supported. Create a New Body from its sketch.");
       const box = placedBounds(source, state.scene.get(source.id)!);
       const copy: Part = { ...source, id, visible: true, name: `${source.name.slice(0, 59)} copy`,
         position: [source.position[0] + box.max.x - box.min.x + 5, source.position[1], source.position[2]] };
@@ -180,7 +180,7 @@ export function useEditor() {
     if (kind === "Extrusion") throw Error("Choose a source sketch first.");
     const shape = primitives[kind];
     const [, , h] = dimensions(shape);
-    const top = Math.max(0, ...project.parts.filter(p => p.visible).map(p => placedBounds(p, state.scene.get(p.id)!).max.z));
+    const top = Math.max(0, ...project.parts.filter(p => displayed(project.features, p)).map(p => placedBounds(p, state.scene.get(p.id)!).max.z));
     const item: Part = { id, name: `${kind} ${project.parts.length + 1}`, group: "Bodies", visible: true,
           position: [0, 0, top + h / 2], rotation: zero, shape, material: "Aluminum" };
     return transact(() => commit(state.doc, `Add ${kind}`, addBody(project, item)), { id, fit: true });
@@ -239,6 +239,12 @@ export function useEditor() {
     modify: (feature: Modification) =>
       transact(() => commit(state.doc, `${feature.operation === "join" ? "Join" : "Cut"}: ${feature.name}`.slice(0, 64),
         putModification(project, feature)), { id: feature.body, fit: true }),
+    combine: (feature: Combine) => transact(() => commit(state.doc, `Combine: ${feature.name}`.slice(0, 64),
+      putCombine(project, feature)), { id: feature.body, fit: true }),
+    restoreTool: (part: Part) => transact(() => commit(state.doc, "Restore tool", {
+      ...replace(project, { ...part, visible: true }),
+      features: project.features.map(f => f.kind === "combine" && f.tool === part.id ? { ...f, keepTool: true } : f),
+    }), { id: part.id, fit: true }),
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),

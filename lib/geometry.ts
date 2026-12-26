@@ -79,7 +79,7 @@ export class Geometry {
   async preview(recipe: Prism | Chain) {
     const generation = ++this.generation;
     const [solid] = await this.backend.build([{ recipe: recipe.kind === "Chain" ? { ...recipe, preview: true } : recipe,
-      name: "Extrusion preview" }]);
+      name: recipe.kind === "Chain" && "tool" in (recipe.steps.at(-1) ?? {}) ? "Combine preview" : "Extrusion preview" }]);
     this.check(generation);
     if (!solid) throw Error("Missing preview solid.");
     return solid;

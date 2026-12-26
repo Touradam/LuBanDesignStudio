@@ -7,6 +7,7 @@ import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { finishes, type Part, type Vector } from "../lib/model";
 import { placedBounds } from "../lib/placement";
+import { displayed } from "../lib/features";
 import type { SceneData } from "../lib/geometry";
 import type { Solid } from "../lib/kernel";
 import type { Editor } from "./use-editor";
@@ -181,7 +182,7 @@ export default function Viewport({ editor, view, choose, grid, axes, memory }: P
   const [rotation, orient] = useState(() => new T.Quaternion());
   const [hovered, setHover] = useState<Pick>();
   const hover = useCallback((item?: Pick) => setHover(old => samePick(old, item) ? old : item), []);
-  const parts = editor.project.parts.filter(p => p.visible && (!editor.isolated || editor.part?.id === p.id));
+  const parts = editor.project.parts.filter(p => displayed(editor.project.features, p) && (!editor.isolated || editor.part?.id === p.id));
   const owner = hovered && parts.find(p => p.id === hovered.body);
   const over = owner && hovered && hovered.element.kind === editor.mode &&
     editor.scene.get(owner.id)?.topology[hovered.element.kind][hovered.element.id] === hovered.element ? hovered : undefined;

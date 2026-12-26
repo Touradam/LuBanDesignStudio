@@ -2,13 +2,14 @@ import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
   Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
-  ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, type LucideIcon,
+  ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, Blend, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
-import { featureId, modifications, orderFeatures, ownerOf, sourceId, type Sweep } from "../lib/features";
+import { bodySteps, consumed, displayed, featureId, orderFeatures, ownerOf, sourceId, type Combine, type Sweep } from "../lib/features";
+import { operations, stateName, Volumes } from "./combine/details";
 import { extents } from "../lib/placement";
 import { Inspection } from "./inspection";
 
@@ -38,7 +39,7 @@ export function TextField({ value, label, save }: { value: string; label: string
 
 function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string; parts: Part[] }) {
   const [expanded, expand] = useState(group === "Housing" || group === "Bodies");
-  const visible = parts.some(p => p.visible);
+  const visible = parts.some(p => displayed(e.project.features, p));
   const FolderIcon = expanded ? FolderOpen : Folder;
   function toggle() {
     void e.edit({ ...e.project, parts: e.project.parts.map(p =>
@@ -53,17 +54,19 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
     </div>
     {expanded && parts.map(p => {
       const Icon = icons[p.shape.kind];
-      return <div key={p.id} className={`tree-row child ${p.id === e.part?.id || e.picks.some(hit => hit.body === p.id) ? "picked" : ""} ${p.visible ? "" : "hidden-body"}`}>
+      const hiddenTool = consumed(e.project.features, p.id);
+      return <div key={p.id} className={`tree-row child ${p.id === e.part?.id || e.picks.some(hit => hit.body === p.id) ? "picked" : ""} ${p.visible && !hiddenTool ? "" : "hidden-body"}`}>
         <button onClick={() => e.select(p.id)} title={p.name}><Icon /><span>{p.name}</span></button>
-        <IconButton icon={p.visible ? Eye : EyeOff} title={`${p.visible ? "Hide" : "Show"} ${p.name}`}
-          click={() => void e.update({ ...p, visible: !p.visible }, p.visible ? "Hide body" : "Show body")} />
+        {hiddenTool ? <IconButton icon={EyeOff} title={`Restore tool ${p.name}`} click={() => void e.restoreTool(p)} />
+          : <IconButton icon={p.visible ? Eye : EyeOff} title={`${p.visible ? "Hide" : "Show"} ${p.name}`}
+            click={() => void e.update({ ...p, visible: !p.visible }, p.visible ? "Hide body" : "Show body")} />}
       </div>;
     })}
   </>;
 }
 
-type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void };
-export function Explorer({ editor: e, close, editSketch, start }: FeatureActions & { editor: Editor; close: () => void }) {
+type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: Sweep) => void; combine: (f?: Combine) => void };
+export function Explorer({ editor: e, close, editSketch, start, combine }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -90,11 +93,11 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
         <IconButton icon={s.archived ? ArchiveRestore : Archive} title={`${s.archived ? "Restore" : "Archive"} ${s.name}`}
           click={() => void e.saveSketch({ ...s, archived: !s.archived }, s.archived ? "Restore sketch" : "Archive sketch")} />
       </div>)}
-      {e.project.features.some(f => f.kind === "extrude" || f.kind === "modify") && <div className="extrusion-tree">
-        <div className="sketch-heading">Extrusions</div>
+      {e.project.features.some(f => f.kind === "extrude" || "body" in f) && <div className="extrusion-tree">
+        <div className="sketch-heading">Body history</div>
         {e.project.parts.map(body => {
           const owner = ownerOf(e.project.features, body.id);
-          const steps = modifications(e.project.features, body.id);
+          const steps = bodySteps(e.project.features, body.id);
           if (!steps.length && !owner) return null;
           return <div key={body.id}>
             <div className="sketch-row">
@@ -106,9 +109,18 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
                 active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
             </div>
             {steps.map(f => {
+              if (f.kind === "combine") {
+                const tool = e.project.parts.find(p => p.id === f.tool)!;
+                return <div className="sketch-row ml-4" key={featureId(f)}>
+                  <button aria-label={`Edit Combine ${f.name}`} onClick={() => combine(f)}>
+                    <Blend size={15} /><span>{f.name}<small>{operations[f.operation]} · Tool: {tool.name}</small></span>
+                  </button>
+                  <IconButton icon={Crosshair} title={`Select tool of ${f.name}`} click={() => e.select(tool.id)} />
+                </div>;
+              }
               const source = e.project.sketches.find(s => s.id === sourceId(f))!;
               const Icon = f.operation === "join" ? SquarePlus : SquareMinus;
-              return <div className="sketch-row ml-4" key={f.target}>
+              return <div className="sketch-row ml-4" key={featureId(f)}>
                 <button aria-label={`Edit feature ${f.name}`} onClick={() => start(source, f)}>
                   <Icon size={15} /><span>{f.name}<small>{source.name} · {f.operation}</small></span>
                 </button>
@@ -123,6 +135,7 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
+              : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
               : f.kind === "modify" ? `${f.operation} · ${f.name}`
               : f.kind === "extrude" ? `Extrude · ${e.project.parts.find(p => p.id === f.output)?.name}`
               : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
@@ -135,7 +148,7 @@ export function Explorer({ editor: e, close, editSketch, start }: FeatureActions
       </details>
     </div>
     <div className="panel-foot"><Layers3 size={15} />{e.project.parts.length} bodies
-      <span className="ml-auto">{e.project.parts.filter(p => p.visible).length} visible</span></div>
+      <span className="ml-auto">{e.project.parts.filter(p => displayed(e.project.features, p)).length} visible</span></div>
   </>;
 }
 
@@ -175,12 +188,12 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
   </div>;
 }
 
-function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & { editor: Editor; part: Part }) {
+function Properties({ editor: e, part: p, start, editSketch, combine }: FeatureActions & { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
   const feature = ownerOf(e.project.features, p.id);
-  const steps = modifications(e.project.features, p.id);
+  const steps = bodySteps(e.project.features, p.id);
   const source = feature && e.project.sketches.find(s => s.id === sourceId(feature));
   const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
   return <>
@@ -198,7 +211,7 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
           const group = prompt("Group name")?.trim();
           if (group) void e.update({ ...p, group }, "New group");
         }} />
-        <IconButton icon={Focus} title="Isolate body" active={e.isolated} disabled={!p.visible} click={() => e.isolate(!e.isolated)} />
+        <IconButton icon={Focus} title="Isolate body" active={e.isolated} disabled={!displayed(e.project.features, p)} click={() => e.isolate(!e.isolated)} />
         <IconButton icon={Copy} title="Duplicate (Ctrl+D)" disabled={!!steps.length} click={() => void e.add(p.shape.kind, p)} />
         <IconButton icon={Archive} title="Archive body" disabled={p.group === "Archive"} click={() => void e.archive(p)} />
       </div>
@@ -215,13 +228,31 @@ function Properties({ editor: e, part: p, start, editSketch }: FeatureActions & 
         <Button variant="outline" size="sm" onClick={() => editSketch(source)}>Edit source sketch</Button>
       </div>
     </div>}
-    {steps.map((f, index) => {
+    {consumed(e.project.features, p.id) && <div className="section">
+      <p className="hint mb-2">Hidden by Combine. Restoring enables Keep Tool on every use.</p>
+      <Button variant="outline" onClick={() => void e.restoreTool(p)}>Restore tool</Button>
+    </div>}
+    {steps.map(f => {
+      if (f.kind === "combine") {
+        const tool = e.project.parts.find(t => t.id === f.tool)!;
+        const change = solid?.pairs?.find(c => c.id === f.target);
+        return <div key={featureId(f)} className="section feature-properties">
+          <h3><Blend />{f.name}<small>{operations[f.operation]}</small></h3>
+          <p>Target: {p.name} · Tool: {tool.name}</p>
+          <p className="hint" title={f.inputs.join(", ")}>Inputs: {f.inputs.map(id => stateName(e.project, id)).join(" / ")}</p>
+          {change && <Volumes change={change} operation={f.operation} units={e.units} />}
+          <div className="flex gap-2 flex-wrap">
+            <Button size="sm" variant="outline" onClick={() => combine(f)}>Edit operation</Button>
+            <Button size="sm" variant="outline" onClick={() => e.select(tool.id)}>Select tool</Button>
+          </div>
+        </div>;
+      }
       const sketch = e.project.sketches.find(s => s.id === sourceId(f))!;
-      const change = solid?.changes?.[index];
+      const change = solid?.changes?.find(c => c.id === f.target);
       const format = (v: number) => `${+(v / e.factor ** 3).toPrecision(9)} ${e.units}³`;
       const next = e.project.features.filter(node => node.inputs.includes(featureId(f))).map(node =>
-        node.kind === "modify" ? node.name : e.project.sketches.find(s => s.id === node.target)?.name);
-      return <div key={f.target} className="section feature-properties">
+        "name" in node ? node.name : e.project.sketches.find(s => s.id === node.target)?.name);
+      return <div key={featureId(f)} className="section feature-properties">
         <h3>{f.operation === "join" ? <SquarePlus /> : <SquareMinus />}{f.name}<small>{f.operation}</small></h3>
         <p>{sketch.name} → {p.name}</p>
         <p>{f.parameters.mode === "through" ? "Through All" : `${+(f.parameters.depth / e.factor).toPrecision(9)} ${e.units}`}
@@ -300,7 +331,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close, start, editSketch, onFace }: FeatureActions & {
+export function Inspector({ editor: e, close, start, editSketch, onFace, combine }: FeatureActions & {
   editor: Editor; close: () => void; onFace: () => void;
 }) {
   const [commands, toggle] = useState(false);
@@ -313,7 +344,7 @@ export function Inspector({ editor: e, close, start, editSketch, onFace }: Featu
     <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
       <Inspection editor={e} onFace={onFace} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
-        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} />}
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} />}
     </div>
   </>;
 }
