@@ -33,7 +33,7 @@ const tools: Record<SketchTool, [string, LucideIcon, ...string[]]> = {
 export default function SketchStudio({ editor: e, initial, close }: {
   editor: Editor; initial: Sketch; close: (finished: boolean) => void;
 }) {
-  const s = useSketch(initial);
+  const s = useSketch(initial, e.project);
   const [attachment] = useState(() => initial.plane === "UV"
     ? e.scene.attachments.get(initial.id) ?? resolveSupport(e.project, e.scene, initial.support.reference,
       e.scene.attachments, initial.support) : undefined);

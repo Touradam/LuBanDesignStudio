@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Anchor, type Constraint, type Dimension, type PointRef } from "../../lib/constraint-schema";
 import { anchorPoint, layout, measureDimension } from "../../lib/equations";
 import type { Entity } from "../../lib/sketch";
+import { ParameterLink } from "../panels";
 import { Button } from "../ui/button";
 import type { Editor } from "../use-editor";
 import type { Session } from "./use-sketch";
@@ -74,19 +75,23 @@ function Value({ s, e, d, submit, editing = false }: Props & { d: Dimension; sub
 }
 export function DimensionEditor({ s, e, d }: Props & { d: Dimension }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const parameter = s.links.get(d.id);
   useEffect(() => {
     dialog.current?.showModal();
     const input = dialog.current?.querySelector<HTMLInputElement>("input[type=number]");
     input?.focus(); input?.select();
   }, []);
-  return <dialog aria-label="Edit dimension" ref={dialog} onCancel={ev => {
+  return <dialog aria-label={parameter ? "Linked dimension" : "Edit dimension"} ref={dialog} onCancel={ev => {
     ev.preventDefault(); if (!s.busy) { s.setEditing(undefined); s.warn(""); }
   }}>
     <div className="panel-head">{titles[d.type]}
       <Button disabled={s.busy} onClick={() => { s.setEditing(undefined); s.warn(""); }}>Close</Button>
     </div>
     <div className="section">
-      <Value s={s} e={e} d={d} editing submit={updated => s.applyRule(updated)} />
+      {parameter ? <>
+        <p>{caption(d, measureDimension(d, layout(s.sketch.entities)), e)}</p>
+        <ParameterLink name={parameter} hint />
+      </> : <Value s={s} e={e} d={d} editing submit={updated => s.applyRule(updated)} />}
       {s.error && <p role="alert" className="issue mt-2">{s.error}</p>}
     </div>
   </dialog>;
@@ -133,15 +138,22 @@ export function Constraints({ s, e }: Props) {
       if (!picked.length) expand(event.currentTarget.open);
     }}>
       <summary>{picked.length ? "Attached" : "All relationships"} ({relevant.length})</summary>
-      {(picked.length > 0 || expanded) && relevant.map(c => <div key={c.id} className={`rule ${s.implicated.some(r => r.id === c.id) ? "implicated" : ""}`}>
-        <button title={`Highlight ${c.type} ${c.id}`} onClick={() => s.highlight(c)}>
-          {titles[c.type]} {"value" in c && caption(c, measureDimension(c, model), e)}
-          <small>{c.refs.map(r => `#${indices.get(r.entity)}${"anchor" in r ? `.${r.anchor}` : ""}`).join(" · ")}
-            {analysis?.redundant.includes(c.id) && " · dependent"}</small>
-        </button>
-        {"value" in c && <button aria-label={`Edit ${titles[c.type]}`} onClick={() => { s.warn(""); s.setEditing(c); }}>Edit</button>}
-        <button aria-label={`Remove ${titles[c.type]}`} title="Remove relationship" onClick={() => s.removeRule(c.id)}>×</button>
-      </div>)}
+      {(picked.length > 0 || expanded) && relevant.map(c => {
+        const parameter = s.links.get(c.id);
+        const action = parameter ? "View" : "Edit";
+        return <div key={c.id} className={`rule ${s.implicated.some(r => r.id === c.id) ? "implicated" : ""}`}>
+          <button title={`Highlight ${c.type} ${c.id}`} onClick={() => s.highlight(c)}>
+            {titles[c.type]} {"value" in c && caption(c, measureDimension(c, model), e)}
+            <ParameterLink name={parameter} />
+            <small>{c.refs.map(r => `#${indices.get(r.entity)}${"anchor" in r ? `.${r.anchor}` : ""}`).join(" · ")}
+              {analysis?.redundant.includes(c.id) && " · dependent"}</small>
+          </button>
+          {"value" in c && <button aria-label={`${action} ${titles[c.type]}`} onClick={() => { s.warn(""); s.setEditing(c); }}>{action}</button>}
+          <button aria-label={`Remove ${titles[c.type]}`} disabled={!!parameter} className="disabled:opacity-35"
+            title={parameter ? "Unlink in the workspace Parameters panel to remove." : "Remove relationship"}
+            onClick={() => s.removeRule(c.id)}>×</button>
+        </div>;
+      })}
     </details>}
   </div>;
 }

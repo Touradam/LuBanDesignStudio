@@ -2,7 +2,8 @@ import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   active, anchors, draw, record, references, translate, travel, type DrawTool, type SketchTool,
 } from "../../lib/drawing";
-import { message } from "../../lib/model";
+import { linkedName } from "../../lib/bindings";
+import { message, type Project } from "../../lib/model";
 import type { Constraint, Dimension } from "../../lib/constraint-schema";
 import { automatic } from "../../lib/relations";
 import { useSolver } from "./use-solver";
@@ -16,9 +17,18 @@ export const isDrawing = (tool: SketchTool): tool is DrawTool =>
   tool !== "select" && tool !== "move" && tool !== "pan" && tool !== "dimension";
 export type Session = ReturnType<typeof useSketch>;
 
-export function useSketch(original: Sketch) {
+export function useSketch(original: Sketch, project: Project) {
   const [history, setHistory] = useState({ steps: [original], index: 0 });
   const sketch = active(history);
+  const links = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const c of original.constraints) {
+      if (!("value" in c)) continue;
+      const name = linkedName(project, `sketch:${original.id}:${c.id}`);
+      if (name) names.set(c.id, name);
+    }
+    return names;
+  }, [original, project]);
   const [tool, setTool] = useState<SketchTool>("select");
   const [picked, select] = useState<string[]>([]);
   const [multi, setMulti] = useState(false);
@@ -39,6 +49,7 @@ export function useSketch(original: Sketch) {
   const inspect = useEffectEvent(() => request({ sketch: original, preserve: true }));
   useEffect(() => { inspect(); }, [original]);
   const selected = picked.map(id => sketch.entities.find(e => e.id === id)!);
+  const linkedSelection = sketch.constraints.find(c => links.has(c.id) && c.refs.some(r => picked.includes(r.entity)));
   const targets = useMemo(() => references(sketch.entities), [sketch.entities]);
   function change(next: Sketch, options: { drives?: Entity[]; rigid?: boolean; preserve?: boolean } = {}, done?: () => void) {
     if (busy) return;
@@ -75,6 +86,10 @@ export function useSketch(original: Sketch) {
   }
   function remove() {
     if (!picked.length) return;
+    if (linkedSelection) {
+      warn(`Unlink ${links.get(linkedSelection.id)} in the workspace Parameters panel before removing this geometry.`);
+      return;
+    }
     const constraints = sketch.constraints.filter(c => !c.refs.some(r => picked.includes(r.entity)));
     const count = sketch.constraints.length - constraints.length;
     if (count && !window.confirm(`Remove the selection and ${count} attached constraints or dimensions?`)) return;
@@ -110,13 +125,16 @@ export function useSketch(original: Sketch) {
     else select(picked.includes(hit) ? picked.filter(id => id !== hit) : [...picked, hit]);
     warn("");
   }
-  function applyRule(rule: Constraint, preserve = false) {
+  function applyRule(rule: Constraint, label?: XY) {
+    if (links.has(rule.id) && !label) return;
     const constraints = sketch.constraints.some(c => c.id === rule.id)
-      ? sketch.constraints.map(c => c.id === rule.id ? rule : c) : [...sketch.constraints, rule];
-    change({ ...sketch, constraints }, { preserve: preserve || ("value" in rule && rule.value === null) },
+      ? sketch.constraints.map(c => c.id !== rule.id ? c : label && "value" in c ? { ...c, label } : rule)
+      : [...sketch.constraints, rule];
+    change({ ...sketch, constraints }, { preserve: !!label || ("value" in rule && rule.value === null) },
       () => { setEditing(undefined); setPlacing(undefined); if (tool === "dimension") choose("select"); });
   }
   function removeRule(id: string) {
+    if (links.has(id)) return;
     change({ ...sketch, constraints: sketch.constraints.filter(c => c.id !== id) }, { preserve: true });
   }
   function highlight(c: Constraint) {
@@ -171,7 +189,7 @@ export function useSketch(original: Sketch) {
   return {
     sketch, history, report: latest?.report ?? (error ? null : undefined), analysis: latest?.analysis, tool, pins, picked, selected, targets, multi, setMulti, choose, revise, remove,
     busy, auto, setAuto, symbols, setSymbols, dimensions, setDimensions, placing, setPlacing, editing, setEditing,
-    applyRule, removeRule, highlight, implicated: solver.implicated,
+    applyRule, removeRule, links, linkedSelection, highlight, implicated: solver.implicated,
     error, warn, grid, setGrid, snapping, setSnapping, gridSnap, setGridSnap, construction, toggleConstruction,
     place, selectItem, create, edit, move, rename: (name: string) => attempt(() => change({ ...sketch, name }, { preserve: true })),
   };

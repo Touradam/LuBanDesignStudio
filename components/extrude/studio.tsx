@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDownUp, Check, Layers3, RotateCcw, SquareMinus, SquarePlus } from "lucide-react";
 import { extrusionSchema, type Extrusion, type Extent, type Prism } from "../../lib/extrusion";
-import { bodySteps, canRetarget, displayed, latestState, sourceId, stepLimit, type Modification, type Sweep } from "../../lib/features";
+import { linkedName } from "../../lib/bindings";
+import { bodySteps, canRetarget, displayed, featureId, latestState, sourceId, stepLimit, type Modification, type Sweep } from "../../lib/features";
 import { zero, type Part } from "../../lib/model";
 import { extents } from "../../lib/placement";
 import type { Basis, Sketch } from "../../lib/sketch";
 import { supportLabel } from "../../lib/support";
 import type { Editor } from "../use-editor";
+import { ParameterLink } from "../panels";
 import { Button } from "../ui/button";
 import { Picker, format, holeCount, useRegions } from "./picker";
 import { Preview, usePreview } from "./preview";
@@ -44,6 +46,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
   const steps = bodySteps(e.project.features);
   const [name, rename] = useState(edit?.name ?? body.name);
   const settings = existing?.parameters ?? initialSettings;
+  const parameter = existing && linkedName(e.project, featureId(existing));
   const initialDepth = settings.mode === "through" ? initialSettings.depth : settings.depth;
   const [mode, setMode] = useState(settings.mode);
   const [reverse, flip] = useState(settings.direction === "negative");
@@ -52,7 +55,7 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
   const result = useRegions(source);
   const items = result?.items ?? [];
   const region = selection ? items.find(r => r.ref === selection) : items.length === 1 ? items[0] : undefined;
-  const depth = Number(value) === initialDepth / e.factor ? initialDepth : Number(value) * e.factor;
+  const depth = parameter || Number(value) === initialDepth / e.factor ? initialDepth : Number(value) * e.factor;
   const plane = e.scene.basis(source);
   const draft = useMemo(() => {
     if (!region) return;
@@ -167,14 +170,16 @@ export default function ExtrudeStudio({ editor: e, initial, existing, close }: P
             <h3><ArrowDownUp />Extent <small>Normal {normal}</small></h3>
             <div className="extent-mode">
               {(["one-sided", "symmetric", "through"] as const).map(m => (m !== "through" || operation === "cut") && <Button key={m} aria-pressed={mode === m}
+                disabled={!!parameter && m !== mode}
                 variant={mode === m ? "active" : "outline"} onClick={() => { setMode(m); e.setError(""); }}>
                 {m === "through" ? "Through All" : m === "symmetric" ? "Symmetric" : operation === "cut" ? "Blind" : "One-sided"}</Button>)}
             </div>
             {mode !== "through" && <><label>Total depth ({e.units})
-              <input type="number" step="any" className="control" aria-label="Extrusion depth" value={value}
+              <input type="number" step="any" className="control" aria-label="Extrusion depth" value={value} disabled={!!parameter}
                 onChange={ev => { enter(ev.target.value); e.setError(""); }} />
+              <ParameterLink name={parameter} hint />
             </label>
-            <input aria-label="Adjust depth in millimeters" type="range" min="0.1"
+            <input aria-label="Adjust depth in millimeters" type="range" min="0.1" disabled={!!parameter}
               max={Math.min(10000, Math.max(100, initialDepth * 2, depth || 0))}
               step="0.1" value={Math.max(0.1, depth || 0)} onChange={ev => {
                 enter(String(ev.target.valueAsNumber / e.factor)); e.setError("");

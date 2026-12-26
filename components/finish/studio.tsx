@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
-import { bodySteps, latestState, type Finish } from "../../lib/features";
+import { linkedName } from "../../lib/bindings";
+import { bodySteps, featureId, latestState, type Finish } from "../../lib/features";
 import { message } from "../../lib/model";
 import { edgeKey, edgeLimit, type EdgeRef } from "../../lib/reference-schema";
 import { finishingEdge, resolveReference } from "../../lib/references";
 import type { Edge } from "../../lib/topology";
 import type { Editor } from "../use-editor";
+import { ParameterLink } from "../panels";
 import { usePreview } from "../extrude/preview";
 import { stateName } from "../combine/details";
 import { Button } from "../ui/button";
@@ -32,8 +34,9 @@ export default function FinishStudio({ editor: e, operation, existing, initial, 
   const [name, rename] = useState(existing?.name ??
     `${title} ${1 + bodySteps(features).filter(f => f.operation === operation).length}`);
   const start = existing?.size ?? (operation === "fillet" ? 2 : 1);
+  const parameter = existing && linkedName(e.project, featureId(existing));
   const [value, enter] = useState(String(start / e.factor));
-  const size = Number(value) === start / e.factor ? start : Number(value) * e.factor;
+  const size = parameter || Number(value) === start / e.factor ? start : Number(value) * e.factor;
   const [edges, select] = useState(existing?.edges ?? initial);
   const [hover, highlight] = useState<Edge>();
   const [warning, warn] = useState("");
@@ -103,9 +106,10 @@ export default function FinishStudio({ editor: e, operation, existing, initial, 
           </select></label>
           {part && <p className="hint" title={input}>Input: {stateName(e.project, input)}</p>}
           <label>Feature name<input className="control" value={name} maxLength={64} onChange={ev => rename(ev.target.value)} /></label>
-          <label>{label}<span className="numeric"><input type="number" aria-label={label} value={value}
+          <label>{label}<span className="numeric"><input type="number" aria-label={label} value={value} disabled={!!parameter}
             min={0.001 / e.factor} max={10000 / e.factor} step="any" onChange={ev => { clear(); enter(ev.target.value); }} />
             {e.units}</span></label>
+          <ParameterLink name={parameter} hint />
           <p className="hint">{operation === "fillet" ? "One radius for all selected edges." : "Equal setback on both adjacent faces."}
             {" "}Tangent edges may continue automatically.</p>
         </div>

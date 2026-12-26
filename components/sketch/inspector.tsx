@@ -52,8 +52,11 @@ function Placement({ session: s, editor: e }: Props) {
 
 function Parameters({ session: s, editor: e, item }: Props & { item: Entity }) {
   const [u, v] = s.sketch.plane;
-  const field = (label: string, value: number, apply: (n: number) => Entity) =>
-    <NumberField key={label} label={label} unit={e.units} value={value / e.factor}
+  const size = s.sketch.constraints.find(c => s.links.has(c.id) && c.refs.every(r => r.entity === item.id) &&
+    (c.type === "length" || c.type === "distance" || c.type === "radius" || c.type === "diameter"));
+  const linked = size && s.links.get(size.id);
+  const field = (label: string, value: number, apply: (n: number) => Entity, parameter?: string) =>
+    <NumberField key={label} label={label} unit={e.units} value={value / e.factor} linked={parameter}
       save={n => s.edit(item.id, () => apply(n * e.factor))} />;
   function position(key: string, p: XY) {
     return [u, v].map((axis, i) => field(`${key} ${axis}`, p[i], n => {
@@ -64,10 +67,10 @@ function Parameters({ session: s, editor: e, item }: Props & { item: Entity }) {
   }
   return <div className="entity-fields">
     {item.kind === "point" ? position("at", item.at) : item.kind === "circle" ? <>
-      {field("Radius", item.radius, radius => ({ ...item, radius }))}
+      {field("Radius", item.radius, radius => ({ ...item, radius }), linked)}
       {position("center", item.center)}
     </> : <>
-      {item.kind === "line" && field("Length", distance(item.a, item.b), n => lineLength(item, n))}
+      {item.kind === "line" && field("Length", distance(item.a, item.b), n => lineLength(item, n), linked)}
       {position("a", item.a)}
       {item.kind === "arc" && position("through", item.through)}
       {position("b", item.b)}
@@ -98,10 +101,12 @@ export function SketchInspector({ session: s, editor: e }: Props) {
         <h3>{entity ? `Selected ${entity.kind}` : `${s.selected.length} selected`}</h3>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => s.choose("move")}><Move size={14} />Move</Button>
-          <Button variant="outline" size="sm" onClick={s.remove}><Trash2 size={14} />Remove</Button>
+          <Button variant="outline" size="sm" disabled={!!s.linkedSelection} onClick={s.remove}><Trash2 size={14} />Remove</Button>
         </div>
         {entity && <Parameters session={s} editor={e} item={entity} />}
-        <p className="hint mt-2">Connected geometry follows edits. Edit a driving dimension to change a locked size.</p>
+        <p className="hint mt-2">{s.linkedSelection
+          ? "Unlink attached dimensions in the workspace Parameters panel to edit their values or remove this geometry."
+          : "Connected geometry follows edits. Edit a driving dimension to change a locked size."}</p>
       </div>}
       <div className="section profile-status" aria-live="polite">
         <h3>Profiles<small>{s.sketch.entities.length} entities</small></h3>

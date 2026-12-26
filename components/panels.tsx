@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
-  Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Move3D, Plus, Rotate3D, Ruler,
+  Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Link2, Move3D, Plus, Rotate3D, Ruler,
   ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, Blend, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
+import { linkedName } from "../lib/bindings";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
 import type { Sketch } from "../lib/sketch";
@@ -164,8 +165,16 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish 
   </>;
 }
 
-export function NumberField({ label, value, unit, save, axis }: {
-  label: string; value: number; unit: string; save: (n: number) => void; axis?: string;
+export function ParameterLink({ name, hint = false }: { name?: string; hint?: boolean }) {
+  if (!name) return null;
+  return <span className="block [overflow-wrap:anywhere]">
+    <strong className="text-[#2565bc]"><Link2 size={15} className="inline align-middle" /> Linked to {name}</strong>
+    {hint && <span className="hint block">Unlink in the workspace Parameters panel to edit.</span>}
+  </span>;
+}
+
+export function NumberField({ label, value, unit, save, axis, linked }: {
+  label: string; value: number; unit: string; save: (n: number) => void; axis?: string; linked?: string;
 }) {
   const display = String(+value.toFixed(6));
   function commit(input: HTMLInputElement) {
@@ -176,7 +185,8 @@ export function NumberField({ label, value, unit, save, axis }: {
   return <label className={`number-field ${axis ? "axis-field" : ""}`}>
     <span data-axis={axis}>{axis || label}</span>
     <span className="numeric">
-      <input key={display} type="number" step="any" defaultValue={display} aria-label={label}
+      <input key={display} type="number" step="any" defaultValue={display} aria-label={label} disabled={!!linked}
+        title={linked && `Linked to ${linked}. Unlink in the workspace Parameters panel to edit.`}
         onFocus={ev => ev.target.select()} onBlur={ev => commit(ev.currentTarget)} onKeyDown={ev => {
           if (ev.key === "Enter") commit(ev.currentTarget);
           if (ev.key === "Escape") ev.currentTarget.value = display;
@@ -234,6 +244,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
       <p title={feature.profile}>Profile: {feature.profile.split(/[,|]/)[0]} · {feature.profile.split("|").length - 1} holes</p>
       <p>{feature.parameters.mode === "symmetric" ? "Symmetric" : `One-sided · ${feature.parameters.direction}`}</p>
       <p>Depth: {+(feature.parameters.depth / e.factor).toPrecision(9)} {e.units}</p>
+      <ParameterLink name={linkedName(e.project, featureId(feature))} />
       <p>Profile area: {+(solid.profileArea! / e.factor ** 2).toPrecision(9)} {e.units}²</p>
       <div className="flex flex-wrap gap-2 mt-3">
         <Button variant="default" size="sm" onClick={() => start(source, feature)}>Edit extrusion</Button>
@@ -251,6 +262,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
         return <div key={featureId(f)} className="section feature-properties">
           <h3><Icon />{f.name}<small>{title}</small></h3>
           <p>{p.name} · {label}: {+(f.size / e.factor).toPrecision(8)} {e.units}</p>
+          <ParameterLink name={linkedName(e.project, featureId(f))} />
           <p className="hint" title={f.inputs[0]}>Input: {stateName(e.project, f.inputs[0])}</p>
           <details><summary>Selected edges ({f.edges.length})</summary>
             {f.edges.map(r => <p key={r.roles.join("|")}>{r.roles.join(" / ")}</p>)}</details>
@@ -282,6 +294,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish }: 
         <p>{sketch.name} → {p.name}</p>
         <p>{f.parameters.mode === "through" ? "Through All" : `${+(f.parameters.depth / e.factor).toPrecision(9)} ${e.units}`}
           {" · "}{f.parameters.mode === "symmetric" ? "Symmetric" : f.parameters.direction}</p>
+        <ParameterLink name={linkedName(e.project, featureId(f))} />
         {change && <><p>{format(change.before)} → {format(change.after)}</p>
           <p>{f.operation === "join" ? "Added" : "Removed"}: {format(Math.abs(change.after - change.before))}</p></>}
         {!!next.length && <p>Used by: {next.join(", ")}</p>}

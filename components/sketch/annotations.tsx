@@ -1,4 +1,5 @@
 import { memo, useMemo, useState } from "react";
+import { Link2 } from "lucide-react";
 import { anchorPoint, layout, measureDimension } from "../../lib/equations";
 import { add, angle, cross, distance, polar, subtract, type Entity, type XY } from "../../lib/sketch";
 import type { Constraint, Dimension } from "../../lib/constraint-schema";
@@ -86,8 +87,10 @@ export const Annotations = memo(function Annotations({ s, e, cursor, ...view }: 
     const d = { ...c, label: draft ? cursor : drag?.id === c.id ? drag.label : c.label };
     const [x, y] = view.screen(d.label);
     const value = measureDimension(d, model);
-    const text = caption(d, draft ? d.value ?? value : value, e);
-    const w = text.length * 7.6 + 14;
+    const parameter = s.links.get(c.id);
+    const measurement = caption(d, draft ? d.value ?? value : value, e);
+    const text = parameter ? `${parameter} = ${measurement}` : measurement;
+    const w = text.length * 7.6 + (parameter ? 34 : 14);
     return <g key={c.id} className={`dim ${active || draft ? "related" : ""} ${implicated ? "implicated" : ""}`}>
       <g fill="none" stroke="currentColor" pointerEvents="none">{leaders(d, items, value, view)}</g>
       <g className="dim-label" data-dimension={d.type} transform={`translate(${x} ${y})`}
@@ -106,12 +109,16 @@ export const Annotations = memo(function Annotations({ s, e, cursor, ...view }: 
           if (drag?.id !== c.id) return;
           const end = view.coords(ev.clientX, ev.clientY);
           if (distance(end, drag.start) * view.zoom > 3)
-            s.applyRule({ ...c, label: add(c.label, subtract(end, drag.start)) }, true);
+            s.applyRule(c, add(c.label, subtract(end, drag.start)));
           move(undefined);
         }}
         onDoubleClick={() => { s.warn(""); s.setEditing(c); }}>
-        <title>{titles[d.type]} · {d.value === null ? "Reference" : "Driving"} · Drag to move, double-click to edit</title>
-        <rect x={-w / 2} y="-11" width={w} height="22" rx="4" /><text y="4">{text}</text>
+        <title>{titles[d.type]} · {parameter
+          ? `Linked to ${parameter} · Drag to move. Unlink in the workspace Parameters panel to edit.`
+          : `${d.value === null ? "Reference" : "Driving"} · Drag to move, double-click to edit`}</title>
+        <rect x={-w / 2} y="-11" width={w} height="22" rx="4" style={parameter ? { fill: "#edf6fc" } : undefined} />
+        {parameter && <Link2 x={6 - w / 2} y={-8} size={16} />}
+        <text x={parameter ? 9 : 0} y="4" className={parameter ? "font-mono" : undefined}>{text}</text>
       </g>
     </g>;
   }
