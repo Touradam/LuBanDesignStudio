@@ -4,14 +4,14 @@ import { OcctKernel } from "occt-wasm";
 import { latestState, modifications, type Modification } from "../lib/features";
 import { Geometry, regenerate } from "../lib/geometry";
 import { adapter } from "../lib/kernel";
-import { addBody, box, commit, current, decode, encode, jump, putModification, putSketch, replace, storageKey, zero,
+import { addBody, box, commit, current, cylinder, decode, encode, jump, putModification, putSketch, replace, storageKey, zero,
   type Part, type Project } from "../lib/model";
 import { ProjectSlot } from "../lib/persistence";
 import { captureReference } from "../lib/references";
 import { regions } from "../lib/regions";
 import { blank } from "../lib/sample";
 import type { Entity } from "../lib/sketch";
-import { boundaryPaths, resolveSupport } from "../lib/support";
+import { boundaryPaths, canSketch, resolveSupport } from "../lib/support";
 import { circle, polygon } from "./profiles.fixture";
 
 let k: OcctKernel;
@@ -151,6 +151,22 @@ test("failed downstream Cut keeps previous geometry and exact autosave; correcte
   near(previous.scene.get("plate")!.volume, 120000 + 940 * Math.PI);
   assert.equal((await attempt(1)).doc.index, previous.doc.index + 1);
   assert.notEqual(slots.get(storageKey), previous.text);
+});
+
+test("off-axis Join on cylindrical stock exposes only the supported tool cap and tracks its preview axis", async () => {
+  const base = replace(stock, { ...part, shape: cylinder(60, 20) });
+  const sketch = putSketch(base, { id: "eccentric", name: "Boss", plane: "XY",
+    entities: disk(5, 14), visible: true, archived: false, constraints: [] });
+  const p = apply(sketch, "pad", 20, true);
+  const scene = await engine.build(p);
+  const program = scene.programs.get("modify:pad")!;
+  assert.ok(program.kind === "Chain");
+  const preview = await engine.preview(program);
+  near(preview.toolCenter![0], 14);
+  const t = scene.get("plate")!.topology;
+  assert.deepEqual(t.face.filter(f => canSketch(captureReference(p, "plate", t, f))).map(f => f.role), ["op:pad:end"]);
+  const drill = apply(await attach(p, "op:pad:end", "drill", disk(2, 14)), "cut");
+  near((await engine.build(drill)).get("plate")!.volume, (900 * 20 + 25 * 10 - 4 * 30) * Math.PI);
 });
 
 test("retargeting a terminal boss transforms its tool only once and undo restores both bodies", async () => {

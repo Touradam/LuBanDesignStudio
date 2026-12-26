@@ -3,7 +3,7 @@ import { ownerOf, sourceId } from "../lib/features";
 import { coordinates, measure, quantity } from "../lib/inspection";
 import type { Vector } from "../lib/model";
 import type { Editor } from "./use-editor";
-import { unsupported } from "../lib/support";
+import { canSketch, unsupported } from "../lib/support";
 import { Button } from "./ui/button";
 
 export function Inspection({ editor, onFace }: { editor: Editor; onFace: () => void }) {
@@ -35,7 +35,7 @@ export function Inspection({ editor, onFace }: { editor: Editor; onFace: () => v
     <p className="font-semibold capitalize">{type} · {e.kind}</p>
     <p>{part.name} · {source ? `Extrusion from ${source.name}` : part.shape.kind}</p>
     <p className="hint">{ref ? `Role: ${ref.roles.join(" + ")}` : "Runtime only · no unique persistent role"}</p>
-    {items.length === 1 && e.kind === "face" && (ref?.type === "plane" && ref.producer.kind !== "Cylinder"
+    {items.length === 1 && e.kind === "face" && (canSketch(ref)
       ? <Button className="mt-3 w-full" variant="default" disabled={!!editor.preview} onClick={onFace}>Create Sketch on Face</Button>
       : <p className="hint mt-2">{unsupported}</p>)}
     <dl>

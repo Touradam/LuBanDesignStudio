@@ -18,6 +18,7 @@ export interface Solid {
   changes?: Change[];
   delta?: DisplayMesh;
   original?: DisplayMesh;
+  toolCenter?: [number, number, number];
 }
 export type DisplayMesh = Pick<Solid, "positions" | "normals" | "indices">;
 export type Recipe = Shape | Prism | Chain;
@@ -138,6 +139,8 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
           face.role = role === "primitive" && base.kind !== "Prism" ? primitiveRole(base, face) : role;
         }
         if (material !== undefined) {
+          const { x, y, z } = k.getCenterOfMass(tool);
+          solid.toolCenter = [x, y, z];
           solid.delta = mesh(material);
           solid.original = mesh(stock);
         }

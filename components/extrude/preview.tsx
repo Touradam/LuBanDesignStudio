@@ -58,7 +58,7 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
   const { plane, parameters } = step;
   const depth = parameters.mode === "through" ? solid.changes!.at(-1)!.depth : parameters.depth;
   const signed = parameters.direction === "negative" ? -depth : depth;
-  const [u, v] = local(plane, [center.x, center.y, center.z]);
+  const [u, v] = local(plane, solid.toolCenter ?? [center.x, center.y, center.z]);
   const origin = new Vector3(...world(plane, [u, v]));
   const previous = useRef<Vector3 | null>(null);
   useLayoutEffect(() => {

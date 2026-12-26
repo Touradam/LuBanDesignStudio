@@ -46,6 +46,9 @@ export function supportLabel(project: Project, sketch: Sketch) {
   return `${name} · ${role.includes(":") ? `${role.split(":")[0]} wall` : role}`;
 }
 export const unsupported = "Sketching requires a planar face with a stable geometric reference. Select a plain box face, extrusion cap or straight wall.";
+export function canSketch(ref?: Reference) {
+  return supportSchema.safeParse({ kind: "face", convention: "projected-origin-v1", reference: ref, sense: 1 }).success;
+}
 
 // Always derive axes in the generating body's coordinates before placement.
 // The projected datum is independent of trim area, holes and tessellation.

@@ -13,7 +13,7 @@ import { useEditor, type Editor, type Tool } from "../components/use-editor";
 import { primitives, type Shape } from "../lib/model";
 import { planes, type Sketch } from "../lib/sketch";
 import type { Sweep } from "../lib/features";
-import { resolveSupport, unsupported } from "../lib/support";
+import { canSketch, resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
@@ -265,7 +265,7 @@ export default function Studio() {
     <dialog ref={picker} aria-label="Select sketch plane">
       <div className="panel-head">Create Sketch<IconButton icon={X} title="Cancel" click={() => picker.current?.close()} /></div>
       <div className="section">
-        {face && (face.ref?.type === "plane" && face.ref.producer.kind !== "Cylinder"
+        {face && (canSketch(face.ref)
           ? <Button variant="default" className="w-full mb-3" onClick={onFace}>Create Sketch on Face · {e.part?.name}</Button>
           : <p className="issue">{unsupported}</p>)}
         <p className="hint">Choose an origin plane. The camera will align to its normal.</p>
