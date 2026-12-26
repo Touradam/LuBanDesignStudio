@@ -8,10 +8,7 @@ import { evaluator } from "./finish.fixture";
 let kernel: OcctKernel, model: Enclosure;
 before(async () => {
   kernel = await OcctKernel.init();
-  model = new Enclosure(evaluator(kernel));
-  await model.base();
-  await model.mounts();
-  await model.connector();
+  model = await Enclosure.build(evaluator(kernel));
 });
 afterEach(() => assert.equal(kernel.shapeCount, 0));
 after(() => { model.engine.dispose(); kernel[Symbol.dispose](); });
@@ -93,4 +90,68 @@ test("enclosure: connector penetrates only the front wall at Z16", async () => {
   near(face(s, "op:cavity:outer:line:p0").area, 114 * 29 - 40);
   for (const [i, z] of [[0, 14], [2, 18]])
     bounds(face(s, `op:port:outer:line:p${i}`), -5, 5, -40, -37, z, z);
+});
+
+const loss = 4 - Math.PI;
+// Frustum volume minus the already empty cylindrical portion.
+const lead = (r: number) => Math.PI * (r * 0.5 ** 2 + 0.5 ** 3 / 3);
+const baseVolume = 62556 + 458 * Math.PI - 120 - loss * (25 * 32 - 4 * 29) - 4 * lead(1.5);
+function corners(s: Solid, r: number, bottom: number, top: number, width = 120, depth = 80) {
+  const rounds = s.topology.face.filter(f => f.type === "cylinder" && f.radius === r
+    && Math.abs(f.bounds.zmax - top) < 1e-6);
+  assert.equal(rounds.length, 4);
+  for (const f of rounds) {
+    near(f.area, Math.PI / 2 * r * (top - bottom));
+    near(f.bounds.zmin, bottom);
+    const x = Math.max(Math.abs(f.bounds.xmin), Math.abs(f.bounds.xmax));
+    const y = Math.max(Math.abs(f.bounds.ymin), Math.abs(f.bounds.ymax));
+    near(x, width / 2); near(y, depth / 2);
+    near(f.bounds.xmax - f.bounds.xmin, r); near(f.bounds.ymax - f.bounds.ymin, r);
+  }
+}
+test("enclosure: matching corner centers and four conical hole entries", async () => {
+  const s = await stage("Hole lead-ins");
+  near(s.volume, baseVolume);
+  const changes = s.finishes!;
+  assert.deepEqual(changes.map(c => c.affected), [4, 4, 4]);
+  [-loss * 25 * 32, loss * 4 * 29, -4 * lead(1.5)].forEach((v, i) => near(changes[i].after - changes[i].before, v));
+  corners(s, 5, 0, 32); corners(s, 2, 3, 32, 114, 74);
+  mounts(s, 3);
+});
+
+const lidArea = 120 * 80 - loss * 25 - 6 * 60;
+function vents(s: Solid, z: number, thickness: number) {
+  bounds(s, -60, 60, -40, 40, z, z + thickness);
+  near(s.volume, lidArea * thickness);
+  corners(s, 5, z, z + thickness);
+  for (const cap of ["start", "end"]) {
+    near(face(s, cap).area, lidArea);
+    assert.equal(face(s, cap).boundaries, 7);
+  }
+  assert.equal(s.changes!.length, 6);
+  s.changes!.forEach((c, i) => {
+    const y = 6 * i - 15;
+    near(c.before - c.after, 60 * thickness);
+    for (const [j, v] of [[0, y - 1], [2, y + 1]])
+      bounds(face(s, `op:vent${i + 1}:outer:line:p${j}`), -15, 15, v, v, z, z + thickness);
+  });
+}
+
+test("enclosure: independent lid, zero overlap and six full-depth ventilation slots", async () => {
+  const scene = await model.engine.build(model.project);
+  assert.equal(scene.size, 2);
+  const base = scene.get("base")!, lid = scene.get("lid")!;
+  near(base.volume, baseVolume);
+  near((await stage("Enclosure lid", "lid")).volume, 28800);
+  near((await stage("Round lid corners", "lid")).volume - lid.volume, 1080);
+  vents(lid, 32, 3);
+  // With identity placements, separating Z bounds prove no positive-volume intersection.
+  for (const p of model.project.parts) {
+    assert.deepEqual(p.position, [0, 0, 0]); assert.deepEqual(p.rotation, [0, 0, 0]);
+  }
+  near(base.bounds.zmax, lid.bounds.zmin);
+  near(base.bounds.zmax, 32);
+  assert.equal(scene.attachments.size, 17);
+  assert.equal(model.project.sketches.length, 18);
+  assert.equal(model.project.features.length, 43);
 });

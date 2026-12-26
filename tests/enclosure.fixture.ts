@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Constraint } from "../lib/constraint-schema";
 import { latestState } from "../lib/features";
 import type { Geometry } from "../lib/geometry";
-import { commit, current, putExtrusion, putModification, putSketch, zero } from "../lib/model";
+import { commit, current, putExtrusion, putFinish, putModification, putSketch, zero } from "../lib/model";
 import { captureReference } from "../lib/references";
 import { regions } from "../lib/regions";
 import { automatic } from "../lib/relations";
@@ -10,6 +10,7 @@ import { blank } from "../lib/sample";
 import type { Entity, XY } from "../lib/sketch";
 import { solve } from "../lib/solver";
 import { resolveSupport } from "../lib/support";
+import { apply, byRoles, finish } from "./finish.fixture";
 import { circle, polygon } from "./profiles.fixture";
 
 export const product = "Lu Ban Electronic Enclosure V1";
@@ -95,5 +96,46 @@ export class Enclosure {
   async connector() {
     // The front generating line points along X, so U=X, V=Z, +N=-Y.
     await this.modify("port", "Connector clearance", "outer:line:p0", rectangle(10, 4, [0, 16]), 4);
+  }
+
+  private async edges(body: string, id: string, name: string, size: number, pairs: string[][]) {
+    const p = await apply(this.engine, this.project, id === "lead" ? "chamfer" : "fillet", size, t =>
+      pairs.map(pair => {
+        const matches = byRoles(...pair)(t);
+        assert.equal(matches.length, 1, `${name}: ${pair.join(" / ")}`);
+        return matches[0];
+      }), id, body);
+    this.doc = commit(this.doc, name, putFinish(p, { ...finish(p, id), name }));
+  }
+
+  private corners(body: string, internal = false) {
+    const wall = (i: number) => `${internal ? "op:cavity:" : ""}outer:line:p${i}`;
+    return this.edges(body, internal ? "inner" : `${body}Round`, internal ? "Cavity corners" : `Round ${body} corners`,
+      internal ? 2 : 5, [0, 1, 2, 3].map(i => [wall(i), wall((i + 1) % 4)]));
+  }
+
+  async finishes() {
+    await this.corners("base");
+    await this.corners("base", true);
+    await this.edges("base", "lead", "Hole lead-ins", 0.5,
+      [1, 2, 3, 4].map(i => [`op:boss${i}:end`, `op:bore${i}:outer:circle:disk`]));
+  }
+
+  async lid() {
+    await this.plate("lid", 3, "end");
+    await this.corners("lid");
+    for (const [i, y] of [-15, -9, -3, 3, 9, 15].entries())
+      await this.modify(`vent${i + 1}`, `Lid vent ${i + 1}`, "end", rectangle(30, 2, [0, y]), "through", "lid");
+  }
+
+  static async build(engine: Geometry) {
+    const model = new Enclosure(engine);
+    await model.base();
+    await model.mounts();
+    await model.connector();
+    await model.finishes();
+    await model.lid();
+    await engine.build(model.project);
+    return model;
   }
 }
