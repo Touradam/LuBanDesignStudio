@@ -70,7 +70,22 @@ export function indexNames(items: readonly Pick<ParameterInfo, "id" | "name">[])
   return names;
 }
 
-export const definitions = boundedArray(parameter, limits.parameters, "parameters").superRefine((list, ctx) => {
+// Only reuse objects validated and deeply frozen here. JSON input never has
+// this identity, and therefore always goes through the strict schema.
+const validated = new WeakSet<Parameter>();
+const definition = z.transform((raw, ctx): Parameter => {
+  if (validated.has(raw as Parameter)) return raw as Parameter;
+  const result = parameter.safeParse(raw);
+  if (!result.success) {
+    const { message, path } = result.error.issues[0];
+    ctx.issues.push({ code: "custom", path, message, input: raw });
+    return z.NEVER;
+  }
+  validated.add(result.data);
+  return result.data;
+});
+
+export const definitions = boundedArray(definition, limits.parameters, "parameters").superRefine((list, ctx) => {
   try {
     indexNames(list);
     if (list.length && new TextEncoder().encode(JSON.stringify(list)).length > limits.bytes)
