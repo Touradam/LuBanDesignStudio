@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { identifier, planes, type Sketch } from "./sketch";
-import { extrusionSchema } from "./extrusion";
+import { extrusionSchema, throughSchema } from "./extrusion";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
@@ -14,15 +14,19 @@ const extrudeSchema = z.strictObject({
   output: identifier, profile: z.string().min(1).max(36000), parameters: extrusionSchema,
 });
 export type ExtrudeFeature = z.infer<typeof extrudeSchema>;
-const modification = z.strictObject({
+const step = z.strictObject({
   kind: z.literal("modify"), target: identifier, body: identifier,
   name: z.string().trim().min(1).max(64),
   inputs: z.tuple([sketchRef, z.string().regex(/^(body|extrude|modify):[a-zA-Z0-9_-]{1,64}$/)]),
-  profile: extrudeSchema.shape.profile, operation: z.enum(["join", "cut"]), parameters: extrusionSchema,
+  profile: extrudeSchema.shape.profile,
 });
+const modification = z.discriminatedUnion("operation", [
+  step.extend({ operation: z.literal("join"), parameters: extrusionSchema }),
+  step.extend({ operation: z.literal("cut"), parameters: z.union([extrusionSchema, throughSchema]) }),
+]);
 export type Modification = z.infer<typeof modification>;
 export type Sweep = ExtrudeFeature | Modification;
-export const featureSchema = z.discriminatedUnion("kind", [sourceSchema, extrudeSchema, modification]);
+export const featureSchema = z.union([sourceSchema, extrudeSchema, modification]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
 export const sourceId = (feature: Sweep) => feature.inputs[0].slice("sketch:".length);

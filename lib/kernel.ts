@@ -5,7 +5,7 @@ import { message, shapeSchema, type Shape } from "./model";
 import { combine, volume, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
 import { checkMeasure, withFace } from "./face";
-import { extent, type Prism } from "./extrusion";
+import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
 export interface Solid {
   topology: Topology;
@@ -59,8 +59,14 @@ function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
 
 export function withPrism<T>(k: OcctKernel, prism: Prism,
   consume: (handle: ShapeHandle, area: number, roles: Map<number, string>) => T) {
+  extrusionSchema.parse(prism.parameters);
+  return sweep(k, prism, consume);
+}
+
+function sweep<T>(k: OcctKernel, prism: Prism,
+  consume: (handle: ShapeHandle, area: number, roles: Map<number, string>) => T) {
   const { plane, parameters, region } = prism;
-  const { offset, vector } = extent(plane, parameters);
+  const { offset, vector } = sweepVector(plane, parameters);
   return withFace(k, plane, region, offset, (face, area) => {
     const bound = 2147483647;
     const history = k.extrudeWithHistory(face, ...vector, k.subShapeHashes(face, "face", bound), bound);
@@ -104,8 +110,15 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
     const step = chain.steps[index];
     const last = index === chain.steps.length - 1;
     try {
-      return withPrism(k, { ...step, kind: "Prism" }, tool => {
-        const { history, change, material } = combine(k, stock, tool, step, before, step.parameters.depth, last && !!chain.preview);
+      let parameters: Extrusion;
+      if (step.parameters.mode === "through") {
+        if (step.operation !== "cut") throw Error("Through All is only available for cuts.");
+        const { direction } = throughSchema.parse(step.parameters);
+        const bounds = k.getBoundingBox(stock, { precise: true, useTriangulation: false });
+        parameters = { direction, mode: "one-sided", depth: throughDistance(step.plane, direction, bounds) };
+      } else parameters = extrusionSchema.parse(step.parameters);
+      return sweep(k, { ...step, parameters, kind: "Prism" }, tool => {
+        const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
         changes.push(change);
         if (!last) return evaluate(history.result, change.after, index + 1);
         const solid = readSolid(k, history.result, undefined, undefined, settings);
@@ -117,7 +130,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
         return solid;
       });
     } catch (err) {
-      if (changes.length > index + 1 || (!last && changes.length > index)) throw err;
+      if (!last && changes.length > index) throw err;
       throw Error(`${step.operation === "join" ? "Join" : "Cut"} ${step.target}: ${message(err)}`);
     }
   }

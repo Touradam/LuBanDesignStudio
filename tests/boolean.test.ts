@@ -51,6 +51,30 @@ test("partial overlap, mixed curves, polygon and material islands obey exact vol
   near(build(tool(disk(3, 25), 25, "cut"), tool(annulus, 5)).volume, 120000 + (375 - 180) * Math.PI);
 });
 
+test("Through All follows stock thickness and signed axis; symmetric joins and cuts span both sides", () => {
+  for (const h of [20, 50, 10000]) {
+    const step = tool(disk(5), 1, "cut", h / 2);
+    step.parameters = { mode: "through", direction: "negative" };
+    const solid = adapter(k).build({ kind: "Chain", base: box(100, 60, h), steps: [step] });
+    near(solid.volume, (6000 - 25 * Math.PI) * h);
+    assert.ok(solid.changes![0].depth > h);
+    const wall = solid.topology.face.find(f => f.type === "cylinder")!;
+    near(wall.bounds.zmax - wall.bounds.zmin, h);
+    assert.ok(!("depth" in step.parameters));
+  }
+  const side = tool(disk(5), 1, "cut");
+  side.parameters = { mode: "through", direction: "positive" };
+  assert.throws(() => build(side), /away|misses/);
+  side.plane = { ...frames.YZ, origin: [-50, 0, 0] };
+  near(build(side).volume, 120000 - 2500 * Math.PI);
+  assert.throws(() => build({ ...side, operation: "join" }), /only available/);
+  for (const op of ["join", "cut"] as const) {
+    const step = tool(rect(10, 10), 1, op);
+    step.parameters = { mode: "symmetric", depth: 10, direction: "positive" };
+    near(build(step).volume, op === "join" ? 122000 : 118000);
+  }
+});
+
 test("reject disjoint, empty, no-op, zero-depth, edge-only and multi-solid outcomes", () => {
   assert.throws(() => build(tool(disk(5, 80), 5)), /Disconnected/);
   assert.throws(() => build(tool(disk(5, 80), 5, "cut")), /misses/);
