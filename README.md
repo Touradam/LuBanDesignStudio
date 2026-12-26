@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.5D: single-user parametric CAD with associative planar sketches, New Body, Join and Cut extrusion, editable body-to-body Union, Subtract and Intersect, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.6A: single-user parametric CAD with associative planar sketches, named expressions, New Body, Join and Cut by extrusion or revolution, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -82,6 +82,19 @@ Face sketches suggest their support as target. Origin sketches with several bodi
 
 The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
 
+## Revolve a profile
+
+1. Create an XY sketch. Draw a **Center rectangle** at X = 15, Y = 20 with width 10 and height 40 mm. Finish the sketch.
+2. Choose **Revolve**, select the region and use the vertical axis. At 360° the result is a 40 mm long bushing with a 40 mm outside diameter and 20 mm bore. Try 90° and compare forward, reverse and symmetric previews. Apply **New Body**.
+3. To drive the angle, define an angle input in **Parameters** or an angle expression such as `360 deg / 4`. Link it to the revolution. Unlink to keep the current angle as a literal.
+4. For a flange or retaining groove, draw a second closed section on the same plane. Choose **Join** or **Cut** and the shaft as target. Check the preview before applying. Edit the feature or its source sketch from the body history.
+
+The horizontal and vertical axes pass through the sketch origin. A straight segment uses its infinite directed line. For a separate axis, draw a construction line so it does not become a profile edge. The region may meet the axis but cannot straddle it. Use a total angle greater than 0° and at most 360°. Symmetric spans half the angle on either side of the sketch.
+
+An existing Join can become a Cut or vice versa when the resulting solid remains valid. New Body retains its output identity. A partial turn can remove full circular edges needed by later finishes. If Apply reports a missing edge, restore the full angle or edit the earlier revision before those finishes.
+
+For the [editable drive shaft and measurements](docs/architecture.md#revolve-engineering-checks), run `node --import tsx tests/shaft.bench.ts --export` once. Open `Archive/phase26a/LuBan-Drive-Shaft-V1.luban` in the workspace. With the server running, `node --import tsx tests/revolve.browser.ts 3000` exercises desktop and tablet Chrome and saves captures under that same ignored directory.
+
 ## Round or bevel selected edges
 
 1. On a plain 100 × 60 × 20 mm box, choose **Fillet**, choose the box and click a long edge in **Select edges**. Alternatively select in Edge mode before opening the tool. **Browse edges** identifies the top front edge by `Y- / Z+`. Hover or focus a row to locate it. Toggle edges, remove a row or use **Clear** to change the set.
@@ -103,7 +116,7 @@ The [parametric enclosure V2 examination](docs/phase-2.5f-enclosure-validation.m
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/10` stores named parameters, CAD links, editable recipes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/9` migrate without inferred bindings. V9 retains its parameter definitions. Earlier browser slots remain intact. **Older releases cannot open v10 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v10 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/11` stores named parameters, CAD links, editable recipes, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/10` migrate without inferred bindings. V9 retains its parameter definitions and V10 retains its CAD links. Earlier browser slots remain intact. **Older releases cannot open v11 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v11 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
