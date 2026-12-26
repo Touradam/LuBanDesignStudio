@@ -5,7 +5,7 @@ import { Vector3 } from "three";
 import { Geometry } from "../../lib/geometry";
 import type { Prism } from "../../lib/extrusion";
 import type { Chain } from "../../lib/boolean";
-import type { DisplayMesh, Solid } from "../../lib/kernel";
+import type { DisplayMesh, Recipe, Solid } from "../../lib/kernel";
 import { message } from "../../lib/model";
 import { frameOf, local, world } from "../../lib/sketch";
 import { GraphicsBoundary } from "../viewport";
@@ -13,10 +13,10 @@ import { GraphicsBoundary } from "../viewport";
 // Serial tail plus a short debounce. A superseded request cannot publish its
 // mesh, and an obsolete request still waiting behind the active one is skipped.
 type Program = Prism | Chain;
-export function usePreview(recipe?: Program) {
+export function usePreview(recipe?: Recipe, upstream = false) {
   const [engine] = useState(() => new Geometry());
   const tail = useRef(Promise.resolve());
-  const [latest, show] = useState<{ recipe: Program; solid?: Solid; error?: string }>();
+  const [latest, show] = useState<{ recipe: Recipe; solid?: Solid; error?: string }>();
   useEffect(() => () => engine.dispose(), [engine]);
   useEffect(() => {
     if (!recipe) return;
@@ -25,13 +25,13 @@ export function usePreview(recipe?: Program) {
       tail.current = tail.current.then(async () => {
         if (!active) return;
         try {
-          const solid = await engine.preview(recipe);
+          const solid = await engine.preview(recipe, upstream);
           if (active) show({ recipe, solid });
         } catch (err) { if (active) show({ recipe, error: message(err) }); }
       });
     }, 90);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [recipe, engine]);
+  }, [recipe, engine, upstream]);
   return latest?.recipe === recipe ? latest : undefined;
 }
 
@@ -55,7 +55,7 @@ function Model({ solid, recipe, view }: { solid: Solid; recipe: Program; view: V
     new Vector3(b.xmax + b.xmin, b.ymax + b.ymin, b.zmax + b.zmin).multiplyScalar(0.5), [b]);
   const span = Math.hypot(b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin);
   const step = recipe.kind === "Chain" ? recipe.steps.at(-1)! : recipe;
-  if ("tool" in step) throw Error("Body operations require the Combine preview.");
+  if (!("parameters" in step)) throw Error("Select a sketch extrusion for this preview.");
   const { plane, parameters } = step;
   const depth = parameters.mode === "through" ? solid.changes!.at(-1)!.depth : parameters.depth;
   const signed = parameters.direction === "negative" ? -depth : depth;

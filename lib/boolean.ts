@@ -3,11 +3,12 @@ import type { Prism } from "./extrusion";
 import { checkMeasure } from "./face";
 import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
+import type { FinishStep } from "./finish-kernel";
 
 export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region"> & { input?: string };
 export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
-export type Action = Step | PairStep;
-export const actionId = (s: Action) => `${"tool" in s ? "combine" : "modify"}:${s.target}`;
+export type Action = Step | PairStep | FinishStep;
+export const actionId = (s: Action) => `${"tool" in s ? "combine" : "edges" in s ? "finish" : "modify"}:${s.target}`;
 export type Base = Shape | Prism;
 export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];
   steps: Action[]; preview?: boolean };

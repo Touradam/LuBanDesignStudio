@@ -2,7 +2,8 @@ import { Vector3 } from "three";
 import type { Part, Project } from "./model";
 import type { Recipe, Solid } from "./kernel";
 import { actionId, type Chain } from "./boolean";
-import type { Combine, Modification } from "./features";
+import type { Combine, Finish, Modification } from "./features";
+import { edgeKey } from "./reference-schema";
 import type { Region } from "./regions";
 import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
 import { resolveReference, type Reference } from "./references";
@@ -20,6 +21,15 @@ function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, 
 export class EvaluatedScene extends Map<string, Solid> {
   readonly attachments = new Map<string, Attachment>();
   readonly programs = new Map<string, Recipe>();
+  finish(f: Finish): Chain {
+    const input = f.inputs[0], prior = this.programs.get(input);
+    if (!prior) throw Error(`${f.name}: missing finishing predecessor.`);
+    const { operation, target, body, size, propagation } = f;
+    const edges = [...f.edges].sort((a, b) => edgeKey(a) < edgeKey(b) ? -1 : 1);
+    const step = { input, operation, target, body, size, propagation, edges };
+    return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
+      : { kind: "Chain", root: input, base: prior, steps: [step] };
+  }
   extend(part: Part, source: Sketch, region: Region, f: Modification): Chain {
     const prior = this.programs.get(f.inputs[1]);
     if (!prior || part.id !== f.body) throw Error(`${f.name}: missing upstream target.`);

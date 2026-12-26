@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { canRetarget, featureSchema, sketchInput, sourceFeatures, sourceId, sourceSchema, stepLimit, validateFeatures,
-  type Combine, type ExtrudeFeature, type Modification } from "./features";
+  type Combine, type ExtrudeFeature, type Finish, type Modification } from "./features";
+import { provenanceProblem } from "./references";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
 
@@ -75,6 +76,12 @@ export const projectSchema = legacyProject.extend({
 }).superRefine((project, ctx) => {
   try {
     validateFeatures(project);
+    for (const f of project.features) if (f.kind === "finish") {
+      for (const ref of f.edges) {
+        const problem = provenanceProblem(ref, project);
+        if (problem) throw Error(`${f.name}: ${problem} edge provenance. Restore the original feature or reselect the edge.`);
+      }
+    }
     for (const sketch of project.sketches) checkSolution(sketch.entities, sketch.constraints);
   }
   catch (err) { ctx.addIssue({ code: "custom", message: message(err) }); }
@@ -90,7 +97,8 @@ const documentSchema = z.strictObject({
   format: z.literal("luban/7"), projectId: id,
   revisions: z.array(revision).min(1).max(historyLimit),
   index: z.int().nonnegative(),
-}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
+}).refine(doc => doc.index < doc.revisions.length, "Invalid revision.")
+  .refine(doc => !doc.revisions.some(r => r.project.features.some(f => f.kind === "finish")), "Edge finishes require luban/8.");
 export type Document = z.infer<typeof documentSchema>;
 export const maxBytes = 6_000_000;
 export const legacyKey = "luban:document:1";
@@ -180,6 +188,13 @@ export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Pa
     features: existing ? project.features.map(f => f === existing ? feature : f) : [...project.features, feature],
     sketches: existing ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
   });
+}
+export function putFinish(project: Project, feature: Finish): Project {
+  const old = project.features.find(f => f.kind === "finish" && f.target === feature.target);
+  if (old?.kind === "finish" && (old.body !== feature.body || old.inputs[0] !== feature.inputs[0] ||
+    old.operation !== feature.operation)) throw Error("An edited finish must keep its operation, target and predecessor.");
+  return projectSchema.parse({ ...project, features: old
+    ? project.features.map(f => f === old ? feature : f) : [...project.features, feature] });
 }
 export function putCombine(project: Project, feature: Combine): Project {
   const old = project.features.find(f => f.kind === "combine" && f.target === feature.target);

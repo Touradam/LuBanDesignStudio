@@ -3,8 +3,6 @@ import { current, encode, message, type Document, type Project } from "./model";
 import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
-import type { Prism } from "./extrusion";
-import type { Chain } from "./boolean";
 import { boundaryPaths, EvaluatedScene, resolveSupport } from "./support";
 
 export type SceneData = EvaluatedScene;
@@ -76,10 +74,13 @@ export class Geometry {
     this.topology.clear();
   }
   get cacheSize() { return this.cache.size; }
-  async preview(recipe: Prism | Chain) {
+  async preview(recipe: Recipe, upstream = false) {
     const generation = ++this.generation;
-    const [solid] = await this.backend.build([{ recipe: recipe.kind === "Chain" ? { ...recipe, preview: true } : recipe,
-      name: recipe.kind === "Chain" && "tool" in (recipe.steps.at(-1) ?? {}) ? "Combine preview" : "Extrusion preview" }]);
+    const last = recipe.kind === "Chain" ? recipe.steps.at(-1) : undefined;
+    const name = upstream ? "Upstream body" : last && "edges" in last ? "Finish preview"
+      : last && "tool" in last ? "Combine preview" : "Extrusion preview";
+    const [solid] = await this.backend.build([{ recipe: recipe.kind === "Chain" && !upstream
+      ? { ...recipe, preview: true } : recipe, name }]);
     this.check(generation);
     if (!solid) throw Error("Missing preview solid.");
     return solid;
@@ -123,7 +124,7 @@ export class Geometry {
     const states = new Map<string, Solid>();
     const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
-    for (const tip of tips.values()) if (!history || /^(modify|combine):/.test(tip)) required.add(tip);
+    for (const tip of tips.values()) if (!history || /^(modify|combine|finish):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
       if (f.kind === "sketch") {
@@ -145,12 +146,14 @@ export class Geometry {
         }
         continue;
       }
-      if (f.kind !== "body" && f.kind !== "extrude" && f.kind !== "modify" && f.kind !== "combine") continue;
+      if (f.kind !== "body" && f.kind !== "extrude" && !("body" in f)) continue;
       const p = bodies.get(f.kind === "extrude" ? f.output : "body" in f ? f.body : f.target);
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
       const name = "name" in f ? `${p.name} / ${f.name}` : p.name;
-      if (f.kind === "combine") {
+      if (f.kind === "finish") {
+        recipe = scene.finish(f);
+      } else if (f.kind === "combine") {
         const tool = bodies.get(f.tool);
         if (!tool) throw Error(`${name}: missing tool body.`);
         recipe = scene.combine(p, tool, f);

@@ -109,6 +109,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine }: Featu
                 active={body.id === e.part?.id || e.picks.some(hit => hit.body === body.id)} />
             </div>
             {steps.map(f => {
+              if (f.kind === "finish") return <div className="sketch-row ml-4" key={featureId(f)}>{f.name}</div>;
               if (f.kind === "combine") {
                 const tool = e.project.parts.find(p => p.id === f.tool)!;
                 return <div className="sketch-row ml-4" key={featureId(f)}>
@@ -136,7 +137,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine }: Featu
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
               : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
-              : f.kind === "modify" ? `${f.operation} · ${f.name}`
+              : f.kind === "modify" || f.kind === "finish" ? `${f.operation} · ${f.name}`
               : f.kind === "extrude" ? `Extrude · ${e.project.parts.find(p => p.id === f.output)?.name}`
               : f.kind === "body" ? e.project.parts.find(p => p.id === f.target)?.name
               : e.project.sketches.find(s => s.id === f.target)?.name;
@@ -233,6 +234,10 @@ function Properties({ editor: e, part: p, start, editSketch, combine }: FeatureA
       <Button variant="outline" onClick={() => void e.restoreTool(p)}>Restore tool</Button>
     </div>}
     {steps.map(f => {
+      if (f.kind === "finish") return <div key={featureId(f)} className="section feature-properties">
+        <h3>{f.name}<small>{f.operation}</small></h3>
+        <p>{f.edges.length} edges · {+(f.size / e.factor).toPrecision(8)} {e.units}</p>
+      </div>;
       if (f.kind === "combine") {
         const tool = e.project.parts.find(t => t.id === f.tool)!;
         const change = solid?.pairs?.find(c => c.id === f.target);

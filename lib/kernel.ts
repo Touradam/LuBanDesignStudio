@@ -1,6 +1,7 @@
 import { OcctKernel, type BoundingBox, type ShapeHandle, type TessellateOptions } from "occt-wasm";
 import { extractTopology, type Topology } from "./topology";
-import { evolveFaces, primitiveRole, primitiveRoles, sweepRoles, transformTool } from "./provenance";
+import { evolveFaces, primitiveRole, primitiveRoles, remap, sweepRoles, transformTool } from "./provenance";
+import { finishSolid, type FinishChange, type FinishTiming } from "./finish-kernel";
 import { message, shapeSchema, type Shape } from "./model";
 import { actionId, booleanResult, combine, preciseBounds, volume, type BodyChange, type Chain, type Change } from "./boolean";
 import { stepLimit } from "./features";
@@ -17,6 +18,8 @@ export interface Solid {
   profileArea?: number;
   changes?: Change[];
   pairs?: BodyChange[];
+  finishes?: FinishChange[];
+  finishFaces?: number[];
   toolMesh?: DisplayMesh;
   commonMesh?: DisplayMesh;
   delta?: DisplayMesh;
@@ -28,7 +31,7 @@ export type Recipe = Shape | Prism | Chain;
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
-export type Timings = { boolean: number; tessellation: number; topology: number; transform?: number };
+export type Timings = FinishTiming & { boolean: number; tessellation: number; topology: number; transform?: number };
 
 function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   if (shape.kind === "Sphere") return k.makeSphere(shape.diameter / 2);
@@ -110,7 +113,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
   if (!chain.steps.length || chain.steps.length > stepLimit || roots.length > chain.steps.length + 1)
     throw Error("Invalid feature count.");
   type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
-    pairs: BodyChange[]; area?: number };
+    pairs: BodyChange[]; finishes?: FinishChange[]; area?: number };
   const states = new Map<string, State>();
   function state(id: string) {
     const value = states.get(id);
@@ -131,16 +134,17 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
     const upstream = state("tool" in step ? step.inputs[0] : step.input ??
       (index ? actionId(chain.steps[index - 1]) : roots[0].id));
     const { handle: stock, value: before, roles } = upstream;
-    function finish(next: State, tool: ShapeHandle, material?: ShapeHandle, common?: ShapeHandle): Solid {
+    function finish(next: State, tool?: ShapeHandle, material?: ShapeHandle, common?: ShapeHandle): Solid {
       states.set(id, next);
       if (!last) return evaluate(index + 1);
       const solid = readSolid(k, next.handle, undefined, undefined, settings, timing);
       solid.profileArea = next.area;
       solid.changes = next.changes;
       solid.pairs = next.pairs;
-      solid.topology.state = "tool" in step ? id : step.target;
+      solid.finishes = next.finishes;
+      solid.topology.state = "parameters" in step ? step.target : id;
       for (const face of solid.topology.face) face.role = next.roles.get(face.id);
-      if (material !== undefined) {
+      if (material !== undefined && tool !== undefined) {
         solid.delta = mesh(material);
         solid.original = mesh(stock);
         if ("tool" in step) {
@@ -154,6 +158,14 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       return solid;
     }
     try {
+      if ("edges" in step) {
+        const { source, history, change, indices } = finishSolid(k, stock, roles, step, before, timing);
+        const next = remap(k, history, [source.solid], [source.faces], "");
+        const solid = finish({ ...upstream, handle: history.result, value: change.after, roles: next,
+          finishes: [...upstream.finishes ?? [], change] });
+        if (last) solid.finishFaces = indices;
+        return solid;
+      }
       if ("tool" in step) {
         const input = state(step.inputs[1]);
         const transformStart = timing && performance.now();

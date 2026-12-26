@@ -90,7 +90,7 @@ export function transformTool(k: OcctKernel, tool: ShapeHandle, matrix: number[]
   return { handle: history.result, roles: remap(k, history, [tool], [roles], "") };
 }
 
-function remap(k: OcctKernel, history: EvolutionData, handles: ShapeHandle[], sources: Map<number, string>[], prefix: string) {
+export function remap(k: OcctKernel, history: EvolutionData, handles: ShapeHandle[], sources: Map<number, string>[], prefix: string) {
   const next = new Map<number, string>(), claimed = new Set<number>();
   const maps = handles.map(h => k.subShapesIndexed(history.result, h, "face")
     .map(id => new Set(id < 0 ? [] : [id])));
