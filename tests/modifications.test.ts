@@ -152,3 +152,27 @@ test("failed downstream Cut keeps previous geometry and exact autosave; correcte
   assert.equal((await attempt(1)).doc.index, previous.doc.index + 1);
   assert.notEqual(slots.get(storageKey), previous.text);
 });
+
+test("100 uncached parent edits preserve lineage, exact volumes and bounded cache; stale previews cannot publish", async () => {
+  const p = await chain(stock);
+  const refs = JSON.stringify(p.sketches);
+  for (let i = 1; i <= 100; i++) {
+    const height = 20 + i / 4;
+    const scene = await engine.build(replace(p, { ...part, shape: box(100, 60, height) }));
+    const solid = scene.get("plate")!;
+    near(solid.volume, 6000 * height + 1500 * Math.PI - 16 * Math.PI * (height + 15));
+    near(scene.attachments.get("holeSketch")!.body.origin[2], height / 2 + 15);
+    assert.equal(solid.topology.face.find(f => f.role === "op:boss:end")?.boundaries, 2);
+    assert.equal(k.shapeCount, 0);
+    assert.ok(engine.cacheSize <= 96);
+    assert.equal(JSON.stringify(p.sketches), refs);
+  }
+  const scene = await engine.build(p);
+  const recipe = scene.programs.get("modify:hole")!;
+  assert.ok(recipe.kind === "Chain");
+  const old = engine.preview(recipe);
+  const latest = engine.preview(recipe);
+  await assert.rejects(old, /Cancelled/);
+  near((await latest).volume, 120000 + 940 * Math.PI);
+  assert.equal(scene.get("plate")!.delta, undefined);
+});

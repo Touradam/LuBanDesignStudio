@@ -24,6 +24,7 @@ export type Recipe = Shape | Prism | Chain;
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
+export type Timings = { boolean: number; tessellation: number; topology: number };
 
 function recipe(k: OcctKernel, shape: Shape): ShapeHandle {
   if (shape.kind === "Sphere") return k.makeSphere(shape.diameter / 2);
@@ -79,7 +80,7 @@ function sweep<T>(k: OcctKernel, prism: Prism,
 }
 
 export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: number, depth?: number,
-  settings: TessellateOptions = { linearDeflection: 0.06, angularDeflection: 0.22 }): Solid {
+  settings: TessellateOptions = { linearDeflection: 0.06, angularDeflection: 0.22 }, timing?: Timings): Solid {
   if (!k.isValid(handle) || k.getSubShapes(handle, "solid").length !== 1)
     throw Error("Operation did not produce one valid solid.");
   const volume = k.getVolume(handle);
@@ -88,16 +89,21 @@ export function readSolid(k: OcctKernel, handle: ShapeHandle, profileArea?: numb
   const bounds = k.getBoundingBox(handle, { precise: true, useTriangulation: false });
   if (!Object.values(bounds).every(Number.isFinite) || bounds.xmax <= bounds.xmin ||
     bounds.ymax <= bounds.ymin || bounds.zmax <= bounds.zmin) throw Error("Invalid solid bounds.");
+  const started = timing && performance.now();
   const mesh = k.meshShape(handle, settings);
+  if (timing) timing.tessellation += performance.now() - started!;
   const { positions, normals, indices } = mesh;
   if (!indices.length || indices.length % 3 || !positions.length || positions.length % 3 ||
     normals.length !== positions.length || !indices.every(i => i < positions.length / 3) ||
     !positions.every(Number.isFinite) || !normals.every(Number.isFinite))
     throw Error("Invalid display mesh.");
-  return { positions, normals, indices, volume, bounds, profileArea, topology: extractTopology(k, handle, mesh) };
+  const extracting = timing && performance.now();
+  const topology = extractTopology(k, handle, mesh);
+  if (timing) timing.topology += performance.now() - extracting!;
+  return { positions, normals, indices, volume, bounds, profileArea, topology };
 }
 
-function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Solid {
+function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timing?: Timings): Solid {
   if (!chain.steps.length || chain.steps.length > stepLimit) throw Error("Invalid feature count.");
   const changes: Change[] = [];
   const mesh = (h: ShapeHandle): DisplayMesh => {
@@ -118,11 +124,13 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
         parameters = { direction, mode: "one-sided", depth: throughDistance(step.plane, direction, bounds) };
       } else parameters = extrusionSchema.parse(step.parameters);
       return sweep(k, { ...step, parameters, kind: "Prism" }, (tool, _, swept) => {
+        const start = timing && performance.now();
         const { history, change, material } = combine(k, stock, tool, step, before, parameters.depth, last && !!chain.preview);
+        if (timing) timing.boolean += performance.now() - start!;
         const next = evolveFaces(k, history, stock, tool, roles, swept, step.target);
         changes.push(change);
         if (!last) return evaluate(history.result, change.after, index + 1, next);
-        const solid = readSolid(k, history.result, undefined, undefined, settings);
+        const solid = readSolid(k, history.result, undefined, undefined, settings, timing);
         solid.changes = changes;
         solid.topology.state = step.target;
         for (const face of solid.topology.face) {
@@ -154,20 +162,20 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions): Soli
   } finally { k.releaseSince(mark); }
 }
 
-export function adapter(k: OcctKernel, settings?: TessellateOptions): SolidKernel {
+export function adapter(k: OcctKernel, settings?: TessellateOptions, timing?: Timings): SolidKernel {
   return {
     build(input) {
-      if (input.kind === "Chain") return replay(k, input, settings);
+      if (input.kind === "Chain") return replay(k, input, settings, timing);
       if (input.kind === "Prism")
         return withPrism(k, input, (handle, area, roles) => {
-          const solid = readSolid(k, handle, area, input.parameters.depth, settings);
+          const solid = readSolid(k, handle, area, input.parameters.depth, settings, timing);
           for (const f of solid.topology.face) f.role = roles.get(f.id);
           return solid;
         });
       const shape = shapeSchema.parse(input);
       const mark = k.checkpoint();
       try {
-        const solid = readSolid(k, recipe(k, shape), undefined, undefined, settings);
+        const solid = readSolid(k, recipe(k, shape), undefined, undefined, settings, timing);
         for (const f of solid.topology.face) f.role = primitiveRole(shape, f);
         return solid;
       } finally {
