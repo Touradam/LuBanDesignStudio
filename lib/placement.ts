@@ -1,6 +1,7 @@
 import { Box3, Euler, MathUtils, Matrix4, Vector3 } from "three";
 import type { Solid } from "./kernel";
 import type { Part, Vector } from "./model";
+import type { Frame } from "./sketch";
 
 export function extents({ bounds: b }: Solid): Vector {
   return [b.xmax - b.xmin, b.ymax - b.ymin, b.zmax - b.zmin];
@@ -9,6 +10,23 @@ export function extents({ bounds: b }: Solid): Vector {
 export function placement(part: Part) {
   const rotation = part.rotation.map(MathUtils.degToRad) as Vector;
   return new Matrix4().makeRotationFromEuler(new Euler(...rotation)).setPosition(...part.position);
+}
+
+export function checkedFrame(frame: Frame): Frame {
+  const { origin, u, v, normal } = frame;
+  const [x, y, n] = [u, v, normal].map(a => new Vector3(...a));
+  if (![...origin, ...u, ...v, ...normal].every(Number.isFinite) ||
+    Math.max(...[x, y, n].map(a => Math.abs(a.length() - 1)), Math.abs(x.dot(y)),
+      Math.abs(x.dot(n)), Math.abs(y.dot(n)), x.cross(y).distanceTo(n)) > 1e-10)
+    throw Error("Invalid right-handed sketch frame.");
+  return frame;
+}
+
+export function placedFrame(part: Part, frame: Frame): Frame {
+  const m = placement(part);
+  const axis = (v: Vector) => new Vector3(...v).transformDirection(m).toArray();
+  return checkedFrame({ origin: new Vector3(...frame.origin).applyMatrix4(m).toArray(),
+    u: axis(frame.u), v: axis(frame.v), normal: axis(frame.normal) });
 }
 
 // Conservative assembly frame for fitting and duplication, never a mass property.

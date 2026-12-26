@@ -5,20 +5,32 @@ export { identifier };
 export const planes = ["XY", "XZ", "YZ"] as const;
 export type Plane = typeof planes[number];
 export type XY = [number, number];
-type XYZ = [number, number, number];
-export const frames: Record<Plane, { u: XYZ; v: XYZ; normal: XYZ }> = {
-  XY: { u: [1, 0, 0], v: [0, 1, 0], normal: [0, 0, 1] },
-  XZ: { u: [1, 0, 0], v: [0, 0, 1], normal: [0, -1, 0] },
-  YZ: { u: [0, 1, 0], v: [0, 0, 1], normal: [1, 0, 0] },
+export type XYZ = [number, number, number];
+export type Frame = { origin: XYZ; u: XYZ; v: XYZ; normal: XYZ };
+export type Basis = Plane | Frame;
+export const frames: Record<Plane, Frame> = {
+  XY: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], normal: [0, 0, 1] },
+  XZ: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1], normal: [0, -1, 0] },
+  YZ: { origin: [0, 0, 0], u: [0, 1, 0], v: [0, 0, 1], normal: [1, 0, 0] },
 };
-export function world(plane: Plane, [x, y]: XY, offset = 0): XYZ {
-  const { u, v, normal } = frames[plane];
+export const frameOf = (plane: Basis) => typeof plane === "string" ? frames[plane] : plane;
+export function vectorIn(plane: Basis, [x, y, offset]: XYZ): XYZ {
+  const { u, v, normal } = frameOf(plane);
   return u.map((a, i) => a * x + v[i] * y + normal[i] * offset) as XYZ;
 }
-export function local(plane: Plane, point: XYZ): XYZ {
-  const { u, v, normal } = frames[plane];
-  const dot = (a: XYZ) => a.reduce((s, x, i) => s + x * point[i], 0);
+export function world(plane: Basis, [x, y]: XY, offset = 0): XYZ {
+  const { origin } = frameOf(plane);
+  return vectorIn(plane, [x, y, offset]).map((n, i) => n + origin[i]) as XYZ;
+}
+export function local(plane: Basis, point: XYZ): XYZ {
+  const { origin, u, v, normal } = frameOf(plane);
+  const dot = (a: XYZ) => a.reduce((s, x, i) => s + x * (point[i] - origin[i]), 0);
   return [dot(u), dot(v), dot(normal)];
+}
+export const signedDistance = (plane: Basis, point: XYZ) => local(plane, point)[2];
+export function projectPoint(plane: Basis, point: XYZ): XYZ {
+  const [x, y] = local(plane, point);
+  return world(plane, [x, y]);
 }
 
 export const EPS = 1e-6; // millimetres

@@ -1,22 +1,9 @@
-import { z } from "zod";
 import { ownerOf, sourceId } from "./features";
 import type { Project } from "./model";
-import { identifier } from "./sketch";
+import { referenceSchema, type Reference } from "./reference-schema";
 import type { Element, Topology } from "./topology";
 
-// Scoped to one project. Nothing in this schema names a tessellation or
-// subshape position. Adjacent face roles name intersections only if unique.
-export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier,
-  producer: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.enum(["Box", "Cylinder", "Sphere"]) }),
-    z.strictObject({ kind: z.literal("Extrusion"), feature: identifier, sketch: identifier,
-      profile: z.string().min(1).max(36000) }),
-  ]),
-  kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
-  roles: z.array(z.string().regex(/^(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)).min(1).max(16),
-});
-export type Reference = z.infer<typeof referenceSchema>;
+export { referenceSchema, type Reference };
 export type Resolution = { status: "resolved"; element: Element } |
   { status: "missing" | "ambiguous" | "incompatible" | "unsupported" };
 
