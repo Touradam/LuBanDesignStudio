@@ -120,7 +120,8 @@ export function SketchInspector({ session: s, editor: e }: Props) {
           <div className="counts"><span>{s.report.closed.length} closed</span>
             <span>{s.report.open.length} open</span><span>{s.report.invalid.length} invalid</span></div>
           {s.report.issues.map(issue => <p className="issue" key={issue}>{issue}</p>)}
-          {(s.report.invalid.length + s.report.open.length > 0) && <p className="hint">Save as a sketch now. Repair flagged edges before using these profiles for solids.</p>}
+          {s.report.invalid.length > 0 ? <p className="hint">Save as a sketch now. Repair flagged edges before using these profiles for solids.</p>
+            : s.report.open.length > 0 && <p className="hint">Open lines and tangent arcs can form a Sweep path. Close the boundary to use it as a solid profile.</p>}
           {!s.report.issues.length && <p className="hint">Green boundaries are closed. Solid endpoint dots indicate fully constrained entities. Dashed guides and points are excluded.</p>}
         </> : s.report === null ? <p className="issue">Analysis unavailable. Reopen the sketch to retry.</p> : "Checking boundaries…"}
       </div>

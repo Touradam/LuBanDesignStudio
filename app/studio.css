@@ -157,6 +157,9 @@ dialog .section { line-height: 1.7; }
 @media (max-width: 1000px) {
   aside { position: absolute; inset-block: 0; box-shadow: 0 8px 26px #1d283c16; }
   .right { right: 0; }
+  /* Keep the entire scrollable tool strip outside the open tablet drawer. */
+  .left + .viewport .tools { left: calc(50% + 109px); max-width: calc(100% - 234px); }
+  .viewport:has(+ .right) .tools { left: calc(50% - 143px); max-width: calc(100% - 302px); }
   .status { display: none; }
   .steps { scrollbar-width: none; }
 }

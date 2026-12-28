@@ -39,7 +39,7 @@ function choices(sketches: Sketch[]) {
     }
     report.open.forEach((ids,i) => {
       const edges = active.filter(e => ids.includes(e.id)).map(e => `${e.kind}:${e.id}`);
-      paths.push({ path:s.id, edges, label:`${s.name}${report.open.length>1 ? ` · Path ${i+1}` : ""} · ${edges.length} edges` });
+      paths.push({ path:s.id, edges, label:`${s.name}${report.open.length>1 ? ` · Path ${i+1}` : ""} · ${edges.length} ${edges.length===1?"edge":"edges"}` });
     });
   }
   return { sections,paths };
@@ -85,7 +85,7 @@ export default function FormStudio({ editor:e, kind, existing, close }: {
         if (list.length<2) throw Error("Add a second closed sketch. Set Plane offset in its sketch properties.");
         spec = { kind, ruled, sections:list.map(({ sketch,profile,seam }) => ({ sketch,profile,seam })) };
       }
-      const common = { kind:"form",target,inputs:[],name,spec } as const;
+      const common = { kind:"form",target,name,spec } as const;
       const part:Part = { id:output, name, group:"Bodies", material:"Aluminum", visible:true,
         position:zero, rotation:zero, shape:{ kind:"Form" } };
       const planned = operation === "new" ? putForm(project,{ ...common, inputs:[], operation,output },part)
@@ -133,8 +133,11 @@ export default function FormStudio({ editor:e, kind, existing, close }: {
           <OrbitControls makeDefault enableDamping={false} />
           <Bounds fit clip observe margin={1.6} maxDuration={0.1} key={JSON.stringify([result?.bounds,rail,list])}>
             {part && result && <group matrix={placement(part)} matrixAutoUpdate={false}><Surface data={result} /></group>}
-            {(guides || !result) && traces.map(t => <Line key={t.id} points={t.points} color={t.color} lineWidth={2.5}
-              depthTest={false} transparent renderOrder={5} />)}
+            {(guides || !result) && <group matrix={part && operation==="new" ? placement(part) : undefined}
+              matrixAutoUpdate={!part || operation!=="new"}>
+              {traces.map(t => <Line key={t.id} points={t.points} color={t.color} lineWidth={2.5}
+                depthTest={false} transparent renderOrder={5} />)}
+            </group>}
           </Bounds>
         </Canvas></GraphicsBoundary>
         <span className="preview-caption">{error ? "Check inputs" : result ? "Validated result" : "Evaluating…"}</span>
