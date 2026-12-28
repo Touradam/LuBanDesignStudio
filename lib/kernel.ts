@@ -10,6 +10,7 @@ import { Matrix4, Vector3 } from "three";
 import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
 import { checkRevolution, type Revolution } from "./revolve";
 import { repeatSolid, type PatternChange, type Tool } from "./repetition";
+import { shellSolid } from "./shell";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
 export interface Solid {
@@ -192,6 +193,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       return solid;
     }
     try {
+      if ("openings" in step) return finish({ ...upstream, ...shellSolid(k, upstream, step) });
       if ("instances" in step) {
         const seed = "generator" in step && step.generator ? generators.get(step.generator) : upstream;
         if (!seed) throw Error("Missing additive or subtractive seed.");
