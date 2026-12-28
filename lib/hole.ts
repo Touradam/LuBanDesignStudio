@@ -11,8 +11,19 @@ const size = z.number().min(0.001, "Enter a positive dimension.").max(10000);
 const coordinate = z.number().min(-150000).max(150000);
 const simple = z.strictObject({ type: z.literal("simple"), u: coordinate, v: coordinate, diameter: size,
   mode: z.enum(["through", "blind"]), depth: size.optional() });
-export const holeSchema = simple.refine(s => (s.mode === "blind") === (s.depth !== undefined),
-  "Only blind holes require a depth.");
+const counterbore = simple.extend({ type: z.literal("counterbore"), opening: size, recess: size });
+const countersink = simple.extend({ type: z.literal("countersink"), opening: size,
+  angle: z.number().gt(0, "Included angle must be positive.").lt(Math.PI, "Included angle must be below 180°.") });
+const profile = z.discriminatedUnion("type", [simple, counterbore, countersink]);
+export function transition(h: z.infer<typeof profile>) {
+  return h.type === "simple" ? 0 : h.type === "counterbore" ? h.recess :
+    (h.opening - h.diameter) / (2 * Math.tan(h.angle / 2));
+}
+export const holeSchema = profile.refine(s => (s.mode === "blind") === (s.depth !== undefined),
+  "Only blind holes require a depth.").refine(h => h.type === "simple" || h.opening > h.diameter,
+  "Opening diameter must exceed hole diameter.").refine(h => h.type === "simple" ||
+    (transition(h) >= 0.001 && transition(h) < (h.depth ?? 10000)),
+  "The recess must leave room for the cylindrical hole. Reduce its depth or opening diameter.");
 export type Hole = z.infer<typeof holeSchema>;
 export type HoleStep = { input: string; target: string; operation: "cut"; face: string; hole: Hole };
 export type Drill = { center: Vector3; normal: Vector3; hole: Hole };
@@ -39,8 +50,9 @@ export function locateDrill(k: OcctKernel, stock: Tool, step: HoleStep): Drill {
 
 function checkEntry(k: OcctKernel, face: ShapeHandle, center: Vector3, hole: Hole) {
   const point = k.makeVertex(center.x,center.y,center.z);
+  const radius = (hole.type === "simple" ? hole.diameter : hole.opening)/2;
   if (!(k.distanceBetween(face, point) < 1e-7) ||
-      k.getSubShapes(face, "edge").some(e => !(k.distanceBetween(e, point) > hole.diameter/2 + 1e-7)))
+      k.getSubShapes(face, "edge").some(e => !(k.distanceBetween(e, point) > radius + 1e-7)))
     throw Error("Move the hole inside the face and leave clearance around its opening.");
 }
 
@@ -50,22 +62,52 @@ export function cutter(k: OcctKernel, stock: ShapeHandle, drill: Drill, reach?: 
   const depth = reach ?? hole.depth ?? throughDistance({ origin: center.toArray(), normal: normal.toArray(),
     u: u.toArray(), v: v.toArray() }, "negative", preciseBounds(k, stock));
   const pose = new Matrix4().makeBasis(u, v.negate(), normal.clone().negate()).setPosition(center);
-  const handle = k.transform(k.makeCylinder(hole.diameter/2, depth), rows(pose));
-  checkMeasure(volume(k, handle), Math.PI*(hole.diameter/2)**2*depth, "drill volume");
+  const d = transition(hole), r = hole.diameter/2;
+  if (depth - d < 1e-6) throw Error("Recess reaches through the stock. Reduce opening size or depth.");
+  let shape = k.makeCylinder(r, depth-d), expected = Math.PI*r*r*(depth-d);
+  if (hole.type !== "simple") {
+    const R = hole.opening/2;
+    const head = hole.type === "counterbore" ? k.makeCylinder(R, d) : k.makeCone(R, r, d);
+    expected += Math.PI*d*(hole.type === "counterbore" ? R*R : (R*R+R*r+r*r)/3);
+    shape = k.fuse(head, k.translate(shape, 0, 0, d));
+  }
+  const handle = k.transform(shape, rows(pose));
+  checkMeasure(volume(k, handle), expected, "drill volume");
   const roles = new Map<number, string>();
   k.getSubShapes(handle, "face").forEach((f, i) => {
-    if (k.surfaceType(f) === "cylinder") roles.set(i, "shaft");
+    const type = k.surfaceType(f);
+    if (type === "cylinder") {
+      const cylinder = k.surfaceData(f);
+      if (cylinder.kind === "cylinder") roles.set(i, Math.abs(cylinder.radius-r) < 1e-7 ? "shaft" : "seat");
+    } else if (type === "cone") roles.set(i, "cone");
     else {
       const p = k.getSurfaceCenterOfMass(f);
-      if (Math.abs(new Vector3(p.x,p.y,p.z).sub(center).dot(normal) + depth) < 1e-6) roles.set(i, "floor");
+      const z = -new Vector3(p.x,p.y,p.z).sub(center).dot(normal);
+      if (Math.abs(z-depth) < 1e-6) roles.set(i, "floor");
+      else if (d && Math.abs(z-d) < 1e-6) roles.set(i, "shoulder");
     }
   });
   return { handle, roles };
 }
 
 export function checkDrill(k: OcctKernel, result: Tool, prefix: string, hole: Hole) {
-  const roles = new Set(result.roles.values());
-  if (!roles.has(prefix+"shaft")) throw Error("The hole was split or missed its target. Check placement.");
-  if (hole.mode === "blind" && !roles.has(prefix+"floor"))
-    throw Error("Blind hole breaks through the target. Reduce depth or choose Through All.");
+  const faces = k.getSubShapes(result.handle, "face");
+  const area = (name: string) => {
+    const found = faces.filter((_,i) => result.roles.get(i) === prefix+name);
+    return found.length === 1 ? k.getSurfaceArea(found[0]) : 0;
+  };
+  const d = transition(hole), r = hole.diameter/2;
+  if (!area("shaft")) throw Error("Hole missed or split its target. Check placement and recess depth.");
+  if (hole.depth !== undefined) {
+    if (Math.abs(area("floor") - Math.PI*r*r) > 1e-6)
+      throw Error("Blind hole breaks through the target. Reduce depth or choose Through All.");
+    checkMeasure(area("shaft"), 2*Math.PI*r*(hole.depth-d), "blind cylinder area");
+  }
+  if (hole.type !== "simple") {
+    const R = hole.opening/2;
+    if (hole.type === "counterbore") {
+      checkMeasure(area("seat"), 2*Math.PI*R*d, "counterbore wall");
+      checkMeasure(area("shoulder"), Math.PI*(R*R-r*r), "counterbore shoulder");
+    } else checkMeasure(area("cone"), Math.PI*(R+r)*Math.hypot(d,R-r), "countersink cone");
+  }
 }

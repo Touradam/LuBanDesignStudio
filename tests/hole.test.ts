@@ -34,3 +34,30 @@ test("Reject edge breakout, excess blind depth and invalid dimensions", () => {
   assert.throws(() => drill({ ...simple, depth: 4 }));
   assert.equal(k.shapeCount, 0);
 });
+
+const seat = { ...simple, type: "counterbore", opening: 10, recess: 4 } as const;
+const sink = { ...simple, type: "countersink", opening: 10, angle: Math.PI/2 } as const;
+test("F: Ø10 × 4 counterbore leaves a planar annulus and two analytic cylinders", () => {
+  const result = drill(seat);
+  near(result.volume, 72000-172*Math.PI);
+  const walls = result.topology.face.filter(f => f.type === "cylinder");
+  assert.equal(walls.length, 2);
+  near(walls.find(f => f.radius === 5)!.area, 40*Math.PI);
+  near(walls.find(f => f.radius === 3)!.area, 48*Math.PI);
+  near(result.topology.face.find(f => f.role === "drill:bore:shoulder")!.area, 16*Math.PI);
+  near(drill({ ...seat, mode: "blind", depth: 8 }).volume, 72000-136*Math.PI);
+});
+test("G: 90° included angle gives 2 mm analytic transition above 10 mm of straight bore", () => {
+  const s = drill(sink);
+  near(s.volume, 72000 - Math.PI*(90 + 98/3));
+  const cone = s.topology.face.find(f => f.type === "cone")!;
+  near(cone.bounds.zmin,4); near(cone.bounds.zmax,6);
+  near(cone.area,8*Math.PI*Math.sqrt(8));
+  for (const r of [3,5]) assert.ok(cone.edges.some(i => Math.abs(s.topology.edge[i].radius!-r)<1e-6));
+  near(s.topology.face.find(f => f.type === "cylinder")!.area,60*Math.PI);
+  for (const angle of [0, Math.PI, 0.1]) assert.throws(() => drill({ ...sink, angle }));
+  assert.throws(() => drill({ ...seat, recess: 12 }));
+  assert.throws(() => drill({ ...seat, opening: 6 }));
+  assert.throws(() => drill({ ...seat, u: 46 }));
+  assert.throws(() => drill({ ...sink, depth: 1, mode: "blind" }));
+});
