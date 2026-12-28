@@ -149,10 +149,11 @@ export class Geometry {
         if (!s || s.archived || !entity) throw Error("Missing sketch path segment.");
         return {frame:frameOf(scene.basis(s)),entity};
       },
-      face(ref) {
+      face(support) {
+        const ref = support.reference;
         const parent = states.get(edgeState(ref));
         if (!parent) throw Error("Missing planar support state.");
-        return resolveSupport(project,new Map([[ref.body,parent]]),ref,scene.attachments,undefined,scene.datums).world;
+        return resolveSupport(project,new Map([[ref.body,parent]]),ref,scene.attachments,support,scene.datums).world;
       },
       geometry(ref) {
         const parent = states.get(edgeState(ref)), part = bodies.get(ref.body);

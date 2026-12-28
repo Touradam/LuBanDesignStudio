@@ -101,6 +101,15 @@ async function workflow(page:Page,touch:boolean) {
   assert.ok((await saved()).features.some(f=>f.kind==="datum" && f.name==="Axis 1"));
   await construct("Plane"); await choose("Construction method","angled"); await fill("Angle",30);
   await page.getByText(/Normal: 0, -0.5, 0.866025/).waitFor(); await capture("angled"); await apply("plane");
+  await construct("Plane");
+  const support = label("Plane or planar face");
+  const end = await support.locator("option").filter({hasText:/· end$/}).getAttribute("value");
+  assert.ok(end);
+  await support.selectOption(end); await fill("Distance",-3);
+  await page.getByText("Origin (mm): 0, 0, 82",{exact:true}).waitFor(); await apply("plane");
+  await explorer(); await click("Edit plane Plane 3");
+  assert.equal(await support.inputValue(),end);
+  await activate("Apply plane"); await cancel(await raw());
   await open("LuBan-Parametric-Reducer-V1.luban");
   await click("Toggle 10 mm grid (G)"); await capture("reducer");
   await click("Parameters"); await click("Edit Length"); await fill("Value",160); await click("Apply"); await ready();

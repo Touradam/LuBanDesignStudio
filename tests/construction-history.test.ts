@@ -5,7 +5,7 @@ import type { Construction, ConstructionSpec } from "../lib/construction";
 import { box, commit, commitParameters, current, cylinder, decode, encode, jump, putDatum, putExtrusion,
   putForm, putRevolve, putSketch, replace } from "../lib/model";
 import { captureReference } from "../lib/references";
-import { planarSchema } from "../lib/reference-schema";
+import { resolveSupport } from "../lib/support";
 import { regions } from "../lib/regions";
 import { blank } from "../lib/sample";
 import { evaluator } from "./finish.fixture";
@@ -59,7 +59,7 @@ test("Body-local edge, face, center and cylindrical axis follow exact geometry a
     const rim = captureReference(p,"rod",t,t.edge.find(e=>e.type==="circle" && e.center![2]>0)!)!;
     const edge = b.edge.find(e=>e.type==="line")!;
     const line = captureReference(p,"block",b,edge)!;
-    const cap = planarSchema.parse(captureReference(p,"block",b,b.face.find(f=>f.role==="Z+")!));
+    const cap = resolveSupport(p,scene,captureReference(p,"block",b,b.face.find(f=>f.role==="Z+")!),scene.attachments).support;
     p = putDatum(p,datum("center",{type:"center",ref:rim,reverse:false}));
     p = putDatum(p,datum("axis",{type:"cylinder",ref,reverse:false}));
     p = putDatum(p,datum("edge",{type:"edge",ref:line,reverse:false}));
@@ -100,6 +100,26 @@ test("Angle links regenerate in radians; invalid references, cycles and inactive
     const bad = putDatum(current(raised),datum("mid",{type:"midplane",a:"datum:pitch",b:"plane:XY",reverse:false}));
     await assert.rejects(engine.verifyHistory(jump(commit(raised,"Invalid",bad),raised.index)),/parallel/);
     assert.equal(encode(raised),raw);
+  } finally { engine.dispose(); }
+});
+
+test("Face offsets pin the supporting normal instead of flipping on extrusion reversal",async()=>{
+  const engine = evaluator(k);
+  try {
+    const p = putSketch(assembly(),{plane:"XY",name:"Disk",id:"s",visible:true,archived:false,
+      entities:[circle("c",[0,0],10)],constraints:[]});
+    const body = part("rod",{kind:"Extrusion"});
+    const f = {kind:"extrude",target:"pad",output:"rod",profile:"circle:c",inputs:["sketch:s"] as [string],
+      parameters:{mode:"one-sided",direction:"positive",depth:15}} as const;
+    const rod = putExtrusion(p,f,body), scene = await engine.build(rod), t = scene.get("rod")!.topology;
+    const ref = captureReference(rod,"rod",t,t.face.find(face=>face.role==="end")!);
+    const plane = resolveSupport(rod,scene,ref,scene.attachments).support;
+    const above = putDatum(rod,datum("above",{type:"offset",distance:5,plane,reverse:false}));
+    const accepted = (await engine.build(above)).datums.get("above");
+    assert.ok(accepted?.kind==="plane"); near(accepted.frame.origin[2],20);
+    const reversed = putExtrusion(above,{...f,parameters:{...f.parameters,direction:"negative"}},body);
+    await assert.rejects(engine.build(reversed),/normal reversed/);
+    assert.deepEqual((await engine.build(above)).datums.get("above"),accepted);
   } finally { engine.dispose(); }
 });
 

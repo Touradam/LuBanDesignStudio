@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 import { z } from "zod";
 import { checkedFrame } from "./placement";
-import { edgeState, planarSchema, referenceSchema, type PlanarRef, type Reference } from "./reference-schema";
+import { edgeState, referenceSchema, supportSchema, type FaceSupport, type Reference } from "./reference-schema";
 import { angle, arc, distance, EPS, frames, identifier, local, positive, signedDistance, vectorIn,
   type Entity, type Frame, type Plane, type XYZ } from "./sketch";
 
@@ -11,7 +11,7 @@ const axis = z.union([datum, z.enum(["axis:X","axis:Y","axis:Z"])]);
 const coordinate = z.number().min(-50000).max(50000);
 const reverse = z.boolean();
 const spec = z.discriminatedUnion("type", [
-  z.strictObject({ type:z.literal("offset"), plane:z.union([plane,planarSchema]), distance:coordinate, reverse }),
+  z.strictObject({ type:z.literal("offset"), plane:z.union([plane,supportSchema]), distance:coordinate, reverse }),
   z.strictObject({ type:z.literal("midplane"), a:plane, b:plane, reverse }),
   z.strictObject({ type:z.literal("three"), a:datum, b:datum, c:datum, reverse }),
   z.strictObject({ type:z.literal("angled"), plane, axis, angle:z.number().min(-2*Math.PI).max(2*Math.PI), reverse }),
@@ -43,7 +43,7 @@ export function datumType(s: ConstructionSpec): Resolved["kind"] {
 }
 export function datumReference(s: ConstructionSpec) {
   if ("ref" in s) return s.ref;
-  if (s.type === "offset" && typeof s.plane !== "string") return s.plane;
+  if (s.type === "offset" && typeof s.plane !== "string") return s.plane.reference;
 }
 export function datumInputs(s: ConstructionSpec): string[] {
   const ref = datumReference(s);
@@ -62,7 +62,7 @@ export function datumInputs(s: ConstructionSpec): string[] {
 // The evaluator supplies historical B-rep data in world coordinates. No OCCT
 // handles, display indices or sampled polylines enter a datum definition.
 export type DatumSources = {
-  face(ref:PlanarRef):Frame;
+  face(support:FaceSupport):Frame;
   geometry(ref:Reference): {point:XYZ;direction?:XYZ;end?:XYZ};
   path(sketch:string,edge:string):{frame:Frame;entity:Entity};
 };

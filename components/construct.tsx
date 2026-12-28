@@ -5,7 +5,7 @@ import { Check, Crosshair, Layers, MoveDiagonal } from "lucide-react";
 import type { Binding } from "../lib/bindings";
 import { constructionSchema, datumReference, datumType, type Construction, type ConstructionSpec, type Resolved } from "../lib/construction";
 import { samples } from "../lib/drawing";
-import { displayed, featureId } from "../lib/features";
+import { displayed, featureId, orderFeatures } from "../lib/features";
 import type { SceneData } from "../lib/geometry";
 import { message, putDatum, type Project } from "../lib/model";
 import { evaluate } from "../lib/parameters/graph";
@@ -13,6 +13,7 @@ import { placement } from "../lib/placement";
 import { edgeState } from "../lib/reference-schema";
 import { captureReference, resolveReference, type Reference } from "../lib/references";
 import { frames, planes, world, type XYZ } from "../lib/sketch";
+import { canSketch, resolveSupport } from "../lib/support";
 import { DatumGuides } from "./datum-guides";
 import { Surface } from "./extrude/preview";
 import { useCandidate } from "./patterns";
@@ -69,7 +70,12 @@ type Option = {
 };
 
 function options(project: Project, scene: SceneData, existing?: Construction) {
-  const prior = existing ? project.features.slice(0, project.features.findIndex(f => featureId(f) === featureId(existing))) : project.features;
+  // A later independent point may replace an earlier input. Exclude only
+  // the edited feature and its transitive dependents, not the whole suffix.
+  const blocked = new Set(existing ? [featureId(existing)] : []);
+  if (existing) for (const f of orderFeatures(project.features))
+    if (f.inputs.some(id=>blocked.has(id))) blocked.add(featureId(f));
+  const prior = project.features.filter(f=>!blocked.has(featureId(f)));
   const ids = new Set(prior.map(featureId));
   const list: Record<Source, Option[]> = {
     plane: planes.map(id => ({ id: `plane:${id}`, label: `${id} plane`, guide: { kind: "plane", frame: frames[id] } })),
@@ -108,7 +114,7 @@ function options(project: Project, scene: SceneData, existing?: Construction) {
     for (const el of [...topology.face, ...topology.edge]) {
       if (el.kind === "face" ? !["plane", "cylinder"].includes(el.type) : !["line", "circle"].includes(el.type)) continue;
       const ref = captureReference(project, p.id, topology, el);
-      if (ref && ids.has(edgeState(ref))) add(ref);
+      if (ref && ids.has(edgeState(ref)) && (ref.type!=="plane" || canSketch(ref))) add(ref);
     }
   }
   if (pinned && !Object.values(list).some(items => items.some(o => o.id === keyOf(pinned)))) add(pinned, true);
@@ -120,7 +126,7 @@ function initialInputs(method: Method, list: ReturnType<typeof options>, initial
     if (initial?.type === method) {
       if (key === "path" && initial.type === "perpendicular") return `${initial.sketch}:${initial.edge}`;
       if (key === "ref" && "ref" in initial) return keyOf(initial.ref);
-      if (key === "plane" && "plane" in initial) return keyOf(initial.plane);
+      if (key === "plane" && "plane" in initial) return keyOf(typeof initial.plane==="string" ? initial.plane : initial.plane.reference);
       if (key === "axis" && "axis" in initial) return initial.axis;
       if (key === "point" && "point" in initial) return initial.point;
       if ((key === "a" || key === "b") && "a" in initial) return initial[key];
@@ -203,6 +209,11 @@ export default function Construct({ editor: e, kind, existing, close }: {
           throw Error(`Choose ${label.toLowerCase()}.`);
         }
         if (option.path) Object.assign(spec, option.path);
+        else if (key==="plane" && option.ref) {
+          const pinned = initial?.type==="offset" && typeof initial.plane!=="string" ? initial.plane : undefined;
+          spec.plane = pinned && keyOf(pinned.reference)===option.id ? pinned :
+            resolveSupport(project,scene,option.ref,scene.attachments).support;
+        }
         else spec[key] = option.ref ?? option.id;
       });
       for (const key of definition.dimensions ?? []) {
@@ -218,7 +229,7 @@ export default function Construct({ editor: e, kind, existing, close }: {
       const feature = constructionSchema.parse({ kind: "datum", target, name, visible: existing?.visible ?? true, inputs: [], spec });
       return { planned: putDatum(project, feature, bindings) };
     } catch (error) { return { error: message(error) }; }
-  }, [project, name, target, existing, method, reverse, definition, inputs, selected, list, prefix, links, graph, values, factor]);
+  }, [project, scene, initial, name, target, existing, method, reverse, definition, inputs, selected, list, prefix, links, graph, values, factor]);
   const preview = useCandidate(draft.planned);
   const result = preview?.scene?.datums.get(target);
   const error = draft.error || preview?.error || e.error || (preview?.scene && !result ? "Construction did not resolve." : "");
