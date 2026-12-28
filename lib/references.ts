@@ -1,4 +1,4 @@
-import { ownerOf, sourceId } from "./features";
+import { formOwner, ownerOf, sourceId } from "./features";
 import type { Project } from "./model";
 import { edgeSchema, originalRole, referenceSchema, type Reference } from "./reference-schema";
 import type { Element, Topology } from "./topology";
@@ -10,6 +10,10 @@ export type Resolution = { status: "resolved"; element: Element } |
 function producer(project: Project, body: string): Reference["producer"] | undefined {
   const p = project.parts.find(p => p.id === body);
   if (!p) return;
+  if (p.shape.kind === "Form") {
+    const f = formOwner(project.features,body);
+    return f && { kind:"Form", form:f.target, signature:JSON.stringify(f.spec) };
+  }
   if (p.shape.kind !== "Extrusion" && p.shape.kind !== "Revolution") return { kind: p.shape.kind };
   const feature = ownerOf(project.features, body);
   if (feature) return { kind: p.shape.kind, feature: feature.target, sketch: sourceId(feature), profile: feature.profile };
@@ -46,6 +50,8 @@ export function provenanceProblem(ref: Reference, project: Project) {
     || JSON.stringify(ref.generators) !== JSON.stringify(generators(project, ref.body, ref.roles)))
     return "incompatible";
   if (from.kind !== ref.producer.kind) return "incompatible";
+  if (from.kind === "Form" && ref.producer.kind === "Form" &&
+    (from.form !== ref.producer.form || from.signature !== ref.producer.signature)) return "incompatible";
   if ("feature" in from && "feature" in ref.producer &&
     (from.feature !== ref.producer.feature || from.sketch !== ref.producer.sketch || from.profile !== ref.producer.profile))
     return "missing";

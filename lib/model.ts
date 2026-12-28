@@ -3,7 +3,7 @@ import { canRetarget, featureSchema, sketchInput, sourceFeatures, sourceId, sour
   featureId, type Combine, type ExtrudeFeature, type Finish, type Modification, type RevolveFeature, type Turn } from "./features";
 import { provenanceProblem } from "./references";
 import { datums, patternInputs } from "./patterns";
-import { latestState, type Machining, type Pattern } from "./features";
+import { formInputs, latestState, type Form, type Machining, type Pattern } from "./features";
 import { syncInstances } from "./pattern-model";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
@@ -65,7 +65,7 @@ const primitivePart = z.strictObject({
 });
 export const partSchema = primitivePart.extend({
   shape: z.union([shapeSchema, z.strictObject({ kind: z.literal("Extrusion") }), z.strictObject({ kind: z.literal("Revolution") }),
-    z.strictObject({ kind: z.literal("Instance"), pattern: identifier, slot: identifier })]),
+    z.strictObject({ kind:z.literal("Form") }), z.strictObject({ kind: z.literal("Instance"), pattern: identifier, slot: identifier })]),
 });
 export type Part = z.infer<typeof partSchema>;
 const legacyProject = z.strictObject({
@@ -113,7 +113,7 @@ const legacySchema = z.strictObject({
 const revision = z.strictObject({ label: name, project: projectSchema });
 function history<T extends z.ZodType>(snapshot: T) {
   return z.strictObject({
-    format: z.literal("luban/13"), projectId: id,
+    format: z.literal("luban/14"), projectId: id,
     revisions: z.array(snapshot).min(1).max(historyLimit),
     index: z.int().nonnegative(),
   }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
@@ -133,7 +133,8 @@ export const parameterKey = "luban:document:9";
 export const bindingKey = "luban:document:10";
 export const revolveKey = "luban:document:11";
 export const patternKey = "luban:document:12";
-export const storageKey = "luban:document:13";
+export const machiningKey = "luban:document:13";
+export const storageKey = "luban:document:14";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
@@ -166,8 +167,12 @@ const oldDocument = unboundHistory(false);
 const parameterDocument = unboundHistory(true);
 export function migrate(input: unknown): Document {
   const version = input && typeof input === "object" && "format" in input ? input.format : undefined;
-  const doc = version === "luban/11" || version === "luban/12"
-    ? documentSchema.parse({ ...input as object, format: "luban/13" }) : migrateLegacy(input);
+  const doc = version === "luban/11" || version === "luban/12" || version === "luban/13"
+    ? documentSchema.parse({ ...input as object, format: "luban/14" }) : migrateLegacy(input);
+  if (doc.revisions.some(({project:p}) => p.features.some(f => f.kind === "form") ||
+    p.sketches.some(s => "offset" in s) || p.bindings.some(b => b.target.startsWith("offset:"))))
+    throw Error("Sweep, Loft and plane offsets require luban/14.");
+  if (version === "luban/13") return doc;
   if (doc.revisions.some(r => r.project.features.some(f => "faces" in f)))
     throw Error("Shell and Hole require luban/13.");
   if (version === "luban/12") return doc;
@@ -180,13 +185,13 @@ export function migrate(input: unknown): Document {
 }
 function migrateLegacy(input: unknown): Document {
   if (input && typeof input === "object" && "format" in input && input.format === "luban/10")
-    return documentSchema.parse({ ...input, format: "luban/13" });
+    return documentSchema.parse({ ...input, format: "luban/14" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/9")
-    return parameterDocument.parse({ ...input, format: "luban/13" });
+    return parameterDocument.parse({ ...input, format: "luban/14" });
   if (input && typeof input === "object" && "format" in input &&
     (input.format === "luban/4" || input.format === "luban/5" || input.format === "luban/6" ||
       input.format === "luban/7" || input.format === "luban/8")) {
-    const doc = oldDocument.parse({ ...input, format: "luban/13" });
+    const doc = oldDocument.parse({ ...input, format: "luban/14" });
     if (input.format === "luban/8") return doc;
     if (doc.revisions.some(({ project }) => project.features.some(f => f.kind === "finish") ||
       project.sketches.some(s => s.plane === "UV" && s.support.reference.roles[0].startsWith("bevel:"))))
@@ -202,10 +207,10 @@ function migrateLegacy(input: unknown): Document {
     return doc;
   }
   if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
-    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/13" });
+    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/14" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return oldDocument.parse({ ...old, format: "luban/13",
+    return oldDocument.parse({ ...old, format: "luban/14",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -213,7 +218,7 @@ function migrateLegacy(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return oldDocument.parse({
-    format: "luban/13", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/14", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -222,8 +227,8 @@ function migrateLegacy(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (typeof data?.format === "string" && /^luban\/([1-9]|10|11|12)$/.test(data.format)) return migrate(data);
-  if (data?.format !== "luban/13") throw Error("Unsupported project version. Open a luban/1 through luban/13 document.");
+  if (typeof data?.format === "string" && /^luban\/([1-9]|1[0-3])$/.test(data.format)) return migrate(data);
+  if (data?.format !== "luban/14") throw Error("Unsupported project version. Open a luban/1 through luban/14 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
@@ -246,6 +251,7 @@ export function commitParameters(doc: Document, label: string, changes: Changes,
   return candidate;
 }
 export function addBody(project: Project, part: Part): Project {
+  if (part.shape.kind === "Form") throw Error("Use Sweep or Loft to create this body.");
   if (part.shape.kind === "Instance") throw Error("An instance requires a pattern.");
   if (part.shape.kind === "Revolution") throw Error("A revolution requires a sketch feature.");
   if (part.shape.kind === "Extrusion") throw Error("An extrusion requires a sketch feature.");
@@ -263,6 +269,27 @@ export function putExtrusion(project: Project, feature: ExtrudeFeature, body: Pa
     features: existing ? project.features.map(f => f === existing ? feature : f) : [...project.features, feature],
     sketches: existing ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
   });
+}
+export function putForm(project: Project, feature: Form, output?: Part): Project {
+  const index = project.features.findIndex(f => featureId(f) === featureId(feature));
+  const prior = index < 0 ? project.features : project.features.slice(0,index);
+  const old = project.features[index];
+  const inputs = formInputs(feature.spec);
+  let parts = project.parts;
+  if (old && (old.kind !== "form" || old.spec.kind !== feature.spec.kind ||
+      ("output" in old ? !("output" in feature) || feature.output !== old.output :
+        !("body" in feature) || feature.body !== old.body)))
+    throw Error("Keep the original operation type and body identity.");
+  if (feature.operation === "new") {
+    if (!old) {
+      if (!output || output.id !== feature.output || output.shape.kind !== "Form") throw Error("Missing form output.");
+      parts = [...parts,output];
+    }
+  } else inputs.unshift(latestState(prior,feature.body));
+  const features = project.features.slice();
+  features[index < 0 ? features.length : index] = { ...feature, inputs };
+  const sketches = project.sketches.map(s => !old && inputs.includes(`sketch:${s.id}`) ? { ...s,visible:false } : s);
+  return projectSchema.parse({ ...project, features, parts, sketches });
 }
 export function putPattern(project: Project, feature: Pattern, links?: readonly Binding[]): Project {
   const id = featureId(feature), index = project.features.findIndex(f => featureId(f) === id);

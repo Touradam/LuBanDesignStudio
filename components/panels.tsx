@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import { linkedName } from "../lib/bindings";
-import type { Machining, Pattern } from "../lib/features";
+import { formOwner, type Form, type Machining, type Pattern } from "../lib/features";
 import { slots } from "../lib/patterns";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
@@ -19,7 +19,7 @@ import { Inspection } from "./inspection";
 
 import { supportLabel } from "../lib/support";
 
-export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3, Revolution: RotateCw, Instance: Copy };
+export const icons = { Box, Cylinder, Sphere: CircleDot, Extrusion: Layers3, Revolution: RotateCw, Instance: Copy, Form:Layers3 };
 export function IconButton({ icon: Icon, title, click, active, disabled }: {
   icon: LucideIcon; title: string; click: () => void; active?: boolean; disabled?: boolean;
 }) {
@@ -71,8 +71,9 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
 
 type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: ProfileFeature | "revolve") => void;
   machine?: (f: Machining) => void;
+  form?: (f: Form) => void;
   combine: (f?: Combine) => void; finish: OpenFinish; pattern?: (f: Pattern) => void };
-export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern, machine }: FeatureActions & { editor: Editor; close: () => void }) {
+export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern, machine, form }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   const visible = e.project.parts.filter(p =>
@@ -106,12 +107,15 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
         <div className="sketch-heading">Body history</div>
         {e.project.parts.map(body => {
           const owner = ownerOf(e.project.features, body.id);
+          const generated = formOwner(e.project.features,body.id);
           const OwnerIcon = owner?.kind === "revolve" ? RotateCw : Layers3;
           const steps = e.project.features.filter(f => ("body" in f && f.body === body.id) || ("seed" in f && f.seed === body.id));
-          if (!steps.length && !owner) return null;
+          if (!steps.length && !owner && !generated) return null;
           return <div key={body.id}>
             <div className="sketch-row">
-              {owner ? <button aria-label={`Edit ${owner.kind === "revolve" ? "revolve" : "extrusion"} ${body.name}`} onClick={() =>
+              {generated ? <button aria-label={`Edit ${generated.spec.kind} ${body.name}`} onClick={() => form?.(generated)}>
+                <Layers3 size={15} /><span>{body.name}<small>{generated.spec.kind} · New Body</small></span>
+              </button> : owner ? <button aria-label={`Edit ${owner.kind === "revolve" ? "revolve" : "extrusion"} ${body.name}`} onClick={() =>
                 start(e.project.sketches.find(s => s.id === sourceId(owner)), owner)}>
                 <OwnerIcon size={15} /><span>{body.name}<small>{e.project.sketches.find(s => s.id === sourceId(owner))?.name} → {body.name}</small></span>
               </button> : <button onClick={() => e.select(body.id)}><Box size={15} />{body.name}</button>}
@@ -125,6 +129,11 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
                 </button>
               </div>;
               if (!("body" in f)) return null;
+              if (f.kind === "form") return <div className="sketch-row ml-4" key={featureId(f)}>
+                <button aria-label={`Edit ${f.spec.kind} ${f.name}`} onClick={() => form?.(f)}>
+                  <Layers3 size={15} /><span>{f.name}<small>{f.spec.kind} · {f.operation}</small></span>
+                </button>
+              </div>;
               if ("faces" in f) return <div className="sketch-row ml-4" key={featureId(f)}>
                 <button aria-label={`Edit ${f.kind} ${f.name}`} onClick={() => machine?.(f)}>
                   <Settings2 size={15} /><span>{f.name}<small>{f.kind} · {f.faces.length} face(s)</small></span>
@@ -164,7 +173,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
-              : "faces" in f ? `${f.kind} · ${f.name}` : f.kind === "pattern" ? `${f.spec.kind} · ${f.name}`
+              : "faces" in f ? `${f.kind} · ${f.name}` : "spec" in f ? `${f.spec.kind} · ${f.name}`
               : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
               : f.kind === "modify" || f.kind === "finish" || f.kind === "turn" ? `${f.operation} · ${f.name}`
               : "output" in f ? `${f.kind === "revolve" ? "Revolve" : "Extrude"} · ${e.project.parts.find(p => p.id === f.output)?.name}`
@@ -227,11 +236,12 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
   </div>;
 }
 
-function Properties({ editor: e, part: p, start, editSketch, combine, finish, pattern, machine }: FeatureActions & { editor: Editor; part: Part }) {
+function Properties({ editor: e, part: p, start, editSketch, combine, finish, pattern, machine, form }: FeatureActions & { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
   const feature = ownerOf(e.project.features, p.id);
+  const generated = formOwner(e.project.features,p.id);
   const steps = bodySteps(e.project.features, p.id);
   const source = feature && e.project.sketches.find(s => s.id === sourceId(feature));
   const groupOptions = [...new Set(e.project.parts.map(p => p.group))];
@@ -239,7 +249,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish, pa
     <div className="section">
       <div className="selected-name"><i><Icon size={19} /></i><div>
         <TextField label="component" value={p.name} save={name => void e.update({ ...p, name }, feature?.kind === "extrude" ? "Rename extrusion" : "Rename body")} />
-        <small>{p.shape.kind} · Solid body</small>
+        <small>{generated?.spec.kind ?? p.shape.kind} · Solid body</small>
       </div></div>
       <div className="flex items-center gap-1 mt-3">
         <select aria-label="Change group" className="control min-w-0 flex-1" value={p.group}
@@ -280,7 +290,17 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish, pa
       <div className="section" key={featureId(f)}>
         <Button variant="outline" onClick={() => pattern?.(f)}>Edit {f.name}</Button>
       </div>)}
-    {steps.map(f => {
+    {(generated ? [generated,...steps] : steps).map(f => {
+      if (f.kind === "form") return <div key={featureId(f)} className="section feature-properties">
+        <h3><Layers3 />{f.name}<small>{f.operation === "new" ? "New Body" : f.operation}</small></h3>
+        <p>{f.spec.kind === "loft" ? `${f.spec.ruled ? "Ruled" : "Smooth"} loft` : `Sweep · ${f.spec.orientation}`}</p>
+        {f.inputs.filter(i => i.startsWith("sketch:")).map(i => {
+          const s = e.project.sketches.find(s => s.id === i.slice(7))!;
+          return <button key={i} className="hint block text-left hover:underline" onClick={() => editSketch(s)}>
+            {s.name} · {supportLabel(e.project,s)}</button>;
+        })}
+        <Button variant="outline" size="sm" onClick={() => form?.(f)}>Edit {f.spec.kind}</Button>
+      </div>;
       if ("faces" in f) return <div key={featureId(f)} className="section feature-properties">
         <h3><Settings2 />{f.name}<small>{f.kind}</small></h3>
         {Object.entries(f.sizes).map(([key, v]) => typeof v === "number" && <div key={key}>
@@ -343,7 +363,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish, pa
     })}
     <div className="section">
       <h3><Ruler />Dimensions</h3>
-      {(feature || p.shape.kind === "Instance") && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
+      {(feature || generated || p.shape.kind === "Instance") && solid && <p className="hint">XYZ before placement: {extents(solid).map(n => +(n / e.factor).toPrecision(8)).join(" × ")} {e.units}</p>}
       {bodyParameters(p).map(({ key, value, unit }) => {
         if (p.shape.kind === "Box") {
           if (p.shape.rim && key === "slots") return null;
@@ -379,7 +399,7 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish, pa
 function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   const [text, setText] = useState("");
   const examples = ["Use ABS", "Use Aluminum"];
-  if (part.shape.kind !== "Extrusion" && part.shape.kind !== "Revolution" && part.shape.kind !== "Instance") examples.unshift("Make it 20% smaller");
+  if (part.shape.kind !== "Extrusion" && part.shape.kind !== "Revolution" && part.shape.kind !== "Instance" && part.shape.kind !== "Form") examples.unshift("Make it 20% smaller");
   if (part.shape.kind === "Box" && !part.shape.rim) examples.push("Set 6 slots", "Fillet 2 mm");
   if (part.shape.kind === "Cylinder") examples.push("Bore 4 mm");
   function submit(ev: FormEvent) { ev.preventDefault(); void e.propose(text); }
@@ -390,7 +410,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
       <h3>Preview</h3>
       <p>{e.preview.doc.revisions[e.preview.doc.index].label}</p>
       {[current(e.doc).parts.find(p => p.id === part.id)!, part].map((p, i) =>
-        <p key={i} className="hint">{i ? "After" : "Before"}: {p.shape.kind === "Extrusion" || p.shape.kind === "Revolution" || p.shape.kind === "Instance" ? p.shape.kind : `${dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm`} · {p.material}
+        <p key={i} className="hint">{i ? "After" : "Before"}: {p.shape.kind === "Extrusion" || p.shape.kind === "Revolution" || p.shape.kind === "Instance" || p.shape.kind === "Form" ? p.shape.kind : `${dimensions(p.shape).map(n => +n.toFixed(4)).join(" × ")} mm`} · {p.material}
           {p.shape.kind === "Box" && ` · R${+p.shape.fillet.toFixed(4)} mm`}
           {p.shape.kind === "Box" && (p.shape.rim
             ? ` · Rim ${+p.shape.rim.toFixed(4)} mm · Floor ${+p.shape.floor.toFixed(4)} mm`
@@ -409,7 +429,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close, start, editSketch, onFace, combine, finish, pattern, machine }: FeatureActions & {
+export function Inspector({ editor: e, close, start, editSketch, onFace, combine, finish, pattern, machine, form }: FeatureActions & {
   editor: Editor; close: () => void; onFace: () => void;
 }) {
   const [commands, toggle] = useState(false);
@@ -422,7 +442,7 @@ export function Inspector({ editor: e, close, start, editSketch, onFace, combine
     <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
       <Inspection editor={e} onFace={onFace} finish={finish} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
-        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} finish={finish} pattern={pattern} machine={machine} />}
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} finish={finish} pattern={pattern} machine={machine} form={form} />}
     </div>
   </>;
 }

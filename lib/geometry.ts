@@ -4,7 +4,8 @@ import { current, encode, message, type Document, type Project } from "./model";
 import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
 import type { Entity } from "./sketch";
-import { boundaryPaths, EvaluatedScene, resolveSupport } from "./support";
+import { boundaryPaths, EvaluatedScene, resolveSupport, toolFrame } from "./support";
+import type { FormRecipe } from "./boolean";
 import { Matrix4, Vector3 } from "three";
 import { datums, instanceId, instances } from "./patterns";
 import { edgeState } from "./reference-schema";
@@ -120,7 +121,7 @@ export class Geometry {
         // A linked pad can itself be a terminal output. Check all outputs of
         // bound snapshots, including those beyond the undo cursor.
         await this.evaluate(revision.project, generation, !revision.project.bindings.length &&
-          !revision.project.features.some(f => f.kind === "pattern"));
+          !revision.project.features.some(f => f.kind === "pattern" || f.kind === "form"));
         this.check(generation);
       } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
     }
@@ -174,7 +175,39 @@ export class Geometry {
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
       const name = "name" in f ? `${p.name} / ${f.name}` : p.name;
-      if ("faces" in f) {
+      if (f.kind === "form") {
+        try {
+          const basis = (id: string) => {
+            const s = sketches.get(id)!;
+            return "body" in f ? toolFrame(p,s,scene.attachments) : scene.basis(s);
+          };
+          const section = async ({ sketch,profile }: { sketch:string; profile:string }) => {
+            const items = analyzed.get(sketch) ?? await this.analyze(sketches.get(sketch)!.entities);
+            this.check(generation);
+            analyzed.set(sketch,items);
+            return { plane:basis(sketch), region:resolveRegion(items,profile) };
+          };
+          const spec = f.spec;
+          let form: FormRecipe;
+          if (spec.kind === "sweep") {
+            const edges = new Map(sketches.get(spec.path)!.entities.map(e => [`${e.kind}:${e.id}`,e]));
+            form = { kind:"Sweep", ...await section(spec.section), pathPlane:basis(spec.path),
+              path:spec.edges.map(key => edges.get(key)!), reverse:spec.reverse, orientation:spec.orientation };
+          } else {
+            const sections = [];
+            for (const s of spec.sections) sections.push({ ...await section(s), seam:s.seam });
+            form = { kind:"Loft", ruled:spec.ruled, sections };
+          }
+          if (f.operation === "new") recipe = form;
+          else {
+            const input = f.inputs[0], prior = scene.programs.get(input);
+            if (!prior) throw Error("Missing target state.");
+            const step = { input, form, operation:f.operation, target:f.target };
+            recipe = prior.kind === "Chain" ? { ...prior, steps:[...prior.steps,step] }
+              : { kind:"Chain", root:input, base:prior, steps:[step] };
+          }
+        } catch (err) { throw Error(`${name}: ${message(err)}`); }
+      } else if ("faces" in f) {
         const input = f.inputs[0], prior = scene.programs.get(input);
         if (!prior) throw Error(`${name}: missing machining predecessor.`);
         const step = f.kind === "hole" ? { input, target: f.target, operation: f.operation, hole: f.sizes, face: f.faces[0].roles[0] }
@@ -207,7 +240,7 @@ export class Geometry {
         if (!output) throw Error(`${p.name}: missing pattern output.`);
         recipe = output;
       } else {
-        if (p.shape.kind === "Extrusion" || p.shape.kind === "Revolution") throw Error(`Missing feature for ${p.name}.`);
+        if (p.shape.kind === "Extrusion" || p.shape.kind === "Revolution" || p.shape.kind === "Form") throw Error(`Missing feature for ${p.name}.`);
         recipe = p.shape;
       }
       const state = featureId(f);
