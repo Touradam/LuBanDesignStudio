@@ -154,8 +154,9 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
         throw Error(`${f.name}: missing or archived reference.`);
       if (generator) {
         const tool = prior.find(p => featureId(p) === generator);
-        if (!tool || (tool.kind !== "turn" && tool.kind !== "modify") || tool.body !== seed || tool.operation !== f.operation)
-          throw Error(`${f.name}: select an earlier extrusion or revolution Join or Cut on this body.`);
+        if (!tool || (tool.kind !== "turn" && tool.kind !== "modify" && tool.kind !== "hole") ||
+            tool.body !== seed || tool.operation !== f.operation)
+          throw Error(`${f.name}: choose an earlier Hole, extrusion or revolution Join or Cut on this body.`);
       } else if (f.operation !== "copies" && (f.operation !== "join" || f.spec.kind !== "mirror"))
         throw Error(`${f.name}: only a body mirror can join without a generating feature.`);
       if (!generator && repeated.has(inputs[0]))

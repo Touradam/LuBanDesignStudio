@@ -197,6 +197,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       if ("openings" in step) return finish({ ...upstream, ...shellSolid(k, upstream, step) });
       if ("hole" in step) {
         const drill = locateDrill(k, upstream, step), tool = cutter(k, stock, drill);
+        generators.set(id, { ...tool, drill });
         const { history, change } = booleanResult(k, stock, tool.handle, "cut", step.target, before);
         const prefix = `drill:${step.target}:`;
         const next = { handle: history.result, roles: evolveFaces(k, history, stock, tool.handle, roles, tool.roles,

@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { adapter } from "../lib/kernel";
-import { box } from "../lib/model";
+import { box, commit, commitParameters, current, putMachining, putPattern } from "../lib/model";
+import { blank } from "../lib/sample";
+import { captureReference } from "../lib/references";
+import { planarSchema } from "../lib/reference-schema";
+import type { PatternSpec } from "../lib/patterns";
+import { assembly, part } from "./combine.fixture";
+import { evaluator } from "./finish.fixture";
 import type { Hole } from "../lib/hole";
 
 let k: OcctKernel;
@@ -60,4 +66,32 @@ test("G: 90° included angle gives 2 mm analytic transition above 10 mm of strai
   assert.throws(() => drill({ ...seat, opening: 6 }));
   assert.throws(() => drill({ ...seat, u: 46 }));
   assert.throws(() => drill({ ...sink, depth: 1, mode: "blind" }));
+});
+
+test("H: mirror, rectangular and circular replay carry the complete linked tool", async () => {
+  const engine = evaluator(k), p = assembly(part("A", box(100,60,12)));
+  const t = (await engine.build(p)).get("A")!.topology;
+  const ref = planarSchema.parse(captureReference(p, "A", t, t.face.find(f => f.role === "Z+")!));
+  const grid = { axis: "X", count: 3, spacing: 20, reverse: false } as const;
+  const cases: [PatternSpec, number][] = [
+    [{ kind: "mirror", plane: "YZ" }, 2],
+    [{ kind: "linear", ...grid, second: { ...grid, axis: "Y", count: 2 } }, 6],
+    [{ kind: "circular", axis: "Z", count: 8, angle: Math.PI*2, reverse: false }, 8],
+  ];
+  for (const [spec,n] of cases) for (const profile of [seat, sink]) {
+    const sizes = { ...profile, u: -20, v: spec.kind === "linear" ? -10 : 0 };
+    const seed = putMachining(p, { kind: "hole", target: "h", operation: "cut", name: "Seed", body: "A",
+      inputs: ["body:A"], faces: [ref], sizes });
+    const row = putPattern(seed, { kind: "pattern", target: "row", operation: "cut", generator: "hole:h",
+      body: "A", inputs: [], name: "Row", spec });
+    const doc = commitParameters(commit(blank(), "Repeat", row), "Drive", { create: [
+      { id: "d", name: "Entry", dimension: "length", definition: { kind: "input", value: 12, unit: "mm" } },
+    ] }, [{ target: "hole:h:opening", parameter: "d" }]);
+    const s = (await engine.build(current(doc))).get("A")!;
+    const bore = profile.type === "counterbore";
+    near(s.volume, 72000 - n*Math.PI*(bore ? 36*4+9*8 : 36+18+9+9*9));
+    assert.equal(s.topology.face.filter(f => f.type === (bore ? "cylinder" : "cone")).length, n*(bore ? 2 : 1));
+    assert.equal(k.shapeCount, 0);
+  }
+  engine.dispose();
 });

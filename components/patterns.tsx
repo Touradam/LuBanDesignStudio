@@ -26,7 +26,7 @@ type Key = keyof typeof fields;
 type Kind = keyof typeof names;
 const keyOf = (v: string | Reference) => typeof v === "string" ? v : JSON.stringify(v);
 
-function useCandidate(project?: Project) {
+export function useCandidate(project?: Project) {
   const [engine] = useState(() => new Geometry());
   const tail = useRef(Promise.resolve());
   const [result, show] = useState<{ project: Project; scene?: SceneData; error?: string }>();
@@ -48,7 +48,9 @@ function useCandidate(project?: Project) {
   return result?.project === project ? result : undefined;
 }
 
-function Preview({ scene, project, body, target }: { scene: SceneData; project: Project; body: string; target: string }) {
+export function Preview({ scene, project, body, target, isolate = false }: {
+  scene: SceneData; project: Project; body: string; target: string; isolate?: boolean;
+}) {
   return <GraphicsBoundary>
     <Canvas frameloop="demand" camera={{ fov: 35, up: [0, 0, 1], position: [90, -128, 150] }} dpr={[1, 2]}>
       <hemisphereLight intensity={1.65} />
@@ -59,7 +61,7 @@ function Preview({ scene, project, body, target }: { scene: SceneData; project: 
         fit clip observe margin={1.55} maxDuration={0.08}>
         {project.parts.map(p => {
           const copy = p.shape.kind === "Instance" && p.shape.pattern === target;
-          if (p.id !== body && !copy && !displayed(project.features, p)) return null;
+          if (p.id !== body && (isolate || (!copy && !displayed(project.features, p)))) return null;
           return <group key={p.id} matrix={placement(p)} matrixAutoUpdate={false}>
             <Surface body={p.id} data={scene.get(p.id)!} accent={copy ? "#209988" : undefined} />
           </group>;
@@ -77,7 +79,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
     [project, existing]);
   const bodies = project.parts.filter(p => p.group !== "Archive" && p.shape.kind !== "Instance" &&
     prior.some(f => f.kind === "body" ? f.target === p.id : "output" in f && f.output === p.id));
-  const tools = prior.filter(f => (f.kind === "modify" || f.kind === "turn") && bodies.some(p => p.id === f.body));
+  const tools = prior.filter(f => (f.kind === "modify" || f.kind === "turn" || f.kind === "hole") && bodies.some(p => p.id === f.body));
   const [target] = useState(() => existing?.target ?? crypto.randomUUID());
   const [kind, choose] = useState<Kind>(s?.kind ?? "mirror");
   const [name, rename] = useState(existing?.name ?? names.mirror);
@@ -114,7 +116,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
     }
     return result;
   }, [project, scene, prior, s]);
-  const tool = useMemo(() => prior.find(f => (f.kind === "modify" || f.kind === "turn") &&
+  const tool = useMemo(() => prior.find(f => (f.kind === "modify" || f.kind === "turn" || f.kind === "hole") &&
     featureId(f) === source), [prior, source]);
   const body = tool && "body" in tool ? tool.body : source.slice(5);
   const candidate = useMemo(() => {
@@ -136,7 +138,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
             second: { axis: refs.get(cross) ?? cross, count: read("rows"), spacing: read("pitch"), reverse: back },
           }) } });
       const common = { kind: "pattern" as const, target, inputs: [], name, spec };
-      const feature: Pattern = tool && (tool.kind === "modify" || tool.kind === "turn")
+      const feature: Pattern = tool && (tool.kind === "modify" || tool.kind === "turn" || tool.kind === "hole")
         ? { ...common, body, generator: featureId(tool), operation: tool.operation }
         : kind === "mirror" && join ? { ...common, body, operation: "join" }
         : { ...common, seed: body, operation: "copies" };

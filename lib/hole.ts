@@ -56,10 +56,26 @@ function checkEntry(k: OcctKernel, face: ShapeHandle, center: Vector3, hole: Hol
     throw Error("Move the hole inside the face and leave clearance around its opening.");
 }
 
-export function cutter(k: OcctKernel, stock: ShapeHandle, drill: Drill, reach?: number): Tool {
+export function repeatedDrill(k: OcctKernel, stock: ShapeHandle, drill: Drill, m: number[]) {
+  const matrix = new Matrix4().set(m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7], m[8],m[9],m[10],m[11], 0,0,0,1);
+  const center = drill.center.clone().applyMatrix4(matrix), normal = drill.normal.clone().transformDirection(matrix);
+  const point = k.makeVertex(center.x, center.y, center.z);
+  const face = k.getSubShapes(stock, "face").find(f => {
+    if (k.surfaceType(f) !== "plane") return false;
+    const n = k.surfaceNormal(f,0,0);
+    return normal.dot(new Vector3(n.x,n.y,n.z)) > 1-1e-10 && k.distanceBetween(f, point) < 1e-7;
+  });
+  if (!face) throw Error("Hole needs a planar entry. Check pattern placement and direction.");
+  checkEntry(k, face, center, drill.hole);
+  // Rotationally symmetric tool: transform the complete profile's frame,
+  // recomputing the Through All extent against the receiving stock.
+  return cutter(k, stock, { center, normal, hole: drill.hole });
+}
+
+export function cutter(k: OcctKernel, stock: ShapeHandle, drill: Drill): Tool {
   const { center, normal, hole } = drill;
   const { u, v } = holeAxes(normal);
-  const depth = reach ?? hole.depth ?? throughDistance({ origin: center.toArray(), normal: normal.toArray(),
+  const depth = hole.depth ?? throughDistance({ origin: center.toArray(), normal: normal.toArray(),
     u: u.toArray(), v: v.toArray() }, "negative", preciseBounds(k, stock));
   const pose = new Matrix4().makeBasis(u, v.negate(), normal.clone().negate()).setPosition(center);
   const d = transition(hole), r = hole.diameter/2;

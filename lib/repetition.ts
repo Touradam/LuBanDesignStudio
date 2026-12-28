@@ -1,7 +1,8 @@
 import type { OcctKernel, ShapeHandle } from "occt-wasm";
 import { booleanResult, preciseBounds, volume } from "./boolean";
 import { evolveFaces, transformInstance } from "./provenance";
-
+import { checkDrill, repeatedDrill, type Drill } from "./hole";
+import { checkIsometry } from "./placement";
 import { instanceLimit } from "./patterns";
 
 export type Instance = { slot: string; matrix: number[] };
@@ -10,7 +11,7 @@ export type RepeatStep = Common & (
   | { operation: "copy"; slot: string; placement?: number[] }
   | { operation: "join" | "cut"; generator?: string }
 );
-export type Tool = { handle: ShapeHandle; roles: Map<number, string> };
+export type Tool = { handle: ShapeHandle; roles: Map<number, string>; drill?: Drill };
 export type PatternChange = { id: string; before: number; after: number; slots: string[] };
 
 // Exact intersection only for overlapping analytic boxes. The caller owns the
@@ -47,7 +48,9 @@ export function repeatSolid(k: OcctKernel, stock: Tool, seed: Tool, step: Repeat
   let copied: Tool | undefined;
   for (const { slot, matrix } of instances) {
     if (operation === "copy" && !verify && slot !== step.slot) continue;
-    const tool = transformInstance(k, seed.handle, matrix, seed.roles, size);
+    if (seed.drill) checkIsometry(matrix);
+    const tool = seed.drill ? repeatedDrill(k, result.handle, seed.drill, matrix)
+      : transformInstance(k, seed.handle, matrix, seed.roles, size);
     if (operation === "copy" || step.generator) check(tool.handle, slot);
     if (operation === "copy") {
       if (slot === step.slot) copied = tool;
@@ -58,6 +61,7 @@ export function repeatSolid(k: OcctKernel, stock: Tool, seed: Tool, step: Repeat
       const roles = evolveFaces(k, history, result.handle, tool.handle, result.roles, tool.roles,
         step.target, `repeat:${step.target}:${slot}:`);
       result = { handle: history.result, roles };
+      if (seed.drill) checkDrill(k, result, `repeat:${step.target}:${slot}:`, seed.drill.hole);
       after = change.after;
     } catch (err) { throw Error(`Instance ${slot}: ${(err as Error).message}`); }
   }
