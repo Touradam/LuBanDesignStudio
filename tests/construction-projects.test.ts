@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, afterEach, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { commit, current, decode, encode, jump, putDatum } from "../lib/model";
-import { inspectPlate, inspectReducer, offsetPlate, reducer } from "./construction.fixture";
+import { datum, inspectPlate, inspectReducer, offsetPlate, reducer } from "./construction.fixture";
 import { evaluator } from "./finish.fixture";
 import { near, resizeForm } from "./forms.fixture";
 
@@ -59,5 +59,24 @@ test("Offset plate: moving and reversing the axis keeps the seed and all five in
     // The seed fits, but a repeated cutter runs off the upper edge.
     await assert.rejects(engine.build(current(resizeForm(moved,{ AxisY:32 }))),/entry|face|clearance/i);
     assert.equal((await engine.build(p)).get("plate"),scene.get("plate"));
+  } finally { engine.dispose(); }
+});
+
+test("An axis through (20,10,0) and (20,10,100) drives all six mathematical hole locations",async()=>{
+  const engine = evaluator(k);
+  try {
+    const doc = await offsetPlate(engine);
+    const top = putDatum(current(doc),datum("second","Upper point",{type:"xyz",reverse:false,x:20,y:10,z:100}));
+    const through = putDatum(top,datum("axis","Two-point axis",{
+      type:"through",reverse:false,a:"datum:center",b:"datum:second",
+    }));
+    const restored = decode(encode(commit(doc,"Two-point axis",through)));
+    await engine.verifyHistory(restored);
+    const scene = await engine.build(current(restored));
+    inspectPlate(scene);
+    assert.deepEqual(scene.datums.get("axis"),{kind:"axis",point:[20,10,0],direction:[0,0,1]});
+    const collapsed = putDatum(through,datum("second","Upper point",{type:"xyz",reverse:false,x:20,y:10,z:0}));
+    await assert.rejects(engine.build(collapsed),/distinct/);
+    inspectPlate(await engine.build(through));
   } finally { engine.dispose(); }
 });

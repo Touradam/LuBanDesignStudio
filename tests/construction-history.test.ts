@@ -3,14 +3,14 @@ import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import type { Construction, ConstructionSpec } from "../lib/construction";
 import { box, commit, commitParameters, current, cylinder, decode, encode, jump, putDatum, putExtrusion,
-  putSketch, replace } from "../lib/model";
+  putForm, putRevolve, putSketch, replace } from "../lib/model";
 import { captureReference } from "../lib/references";
 import { planarSchema } from "../lib/reference-schema";
 import { regions } from "../lib/regions";
 import { blank } from "../lib/sample";
 import { evaluator } from "./finish.fixture";
 import { assembly, part, sketchOn } from "./combine.fixture";
-import { polygon } from "./profiles.fixture";
+import { circle, polygon } from "./profiles.fixture";
 
 let k:OcctKernel;
 before(async()=>{ k = await OcctKernel.init(); });
@@ -100,5 +100,42 @@ test("Angle links regenerate in radians; invalid references, cycles and inactive
     const bad = putDatum(current(raised),datum("mid",{type:"midplane",a:"datum:pitch",b:"plane:XY",reverse:false}));
     await assert.rejects(engine.verifyHistory(jump(commit(raised,"Invalid",bad),raised.index)),/parallel/);
     assert.equal(encode(raised),raw);
+  } finally { engine.dispose(); }
+});
+
+test("A path-normal sketch drives an aligned Sweep; moving its station off the segment rolls back",async()=>{
+  const engine = evaluator(k);
+  try {
+    let p = putSketch(assembly(),{plane:"XZ",name:"Rail",id:"rail",visible:true,archived:false,constraints:[],
+      entities:[{kind:"line",a:[0,0],b:[0,100],id:"line",construction:false}]});
+    p = putDatum(p,datum("start",{type:"xyz",x:0,y:0,z:0,reverse:false}));
+    p = putDatum(p,datum("section",{type:"perpendicular",point:"datum:start",sketch:"rail",edge:"line",reverse:false}));
+    p = putSketch(p,{plane:"Datum",datum:"section",id:"profile",name:"Disk",visible:true,archived:false,
+      entities:[circle("c",[0,0],5)],constraints:[]});
+    p = putForm(p,{kind:"form",name:"Rod",target:"rod",operation:"new",output:"solid",inputs:[],
+      spec:{kind:"sweep",section:{sketch:"profile",profile:"circle:c"},orientation:"aligned",
+        path:"rail",edges:["line:line"],reverse:false}},part("solid",{kind:"Form"}));
+    const solid = (await engine.build(p)).get("solid")!;
+    near(solid.volume,2500*Math.PI); near(solid.bounds.zmax,100);
+    await assert.rejects(engine.build(putDatum(p,datum("start",{type:"xyz",x:0,y:0,z:101,reverse:false}))),/segment/);
+    assert.equal((await engine.build(p)).get("solid"),solid);
+  } finally { engine.dispose(); }
+});
+
+test("A named revolution axis remains a required input and cannot drift out of the sketch",async()=>{
+  const engine = evaluator(k);
+  try {
+    let p = putDatum(assembly(),datum("station",offset("plane:XY",50)));
+    p = putDatum(p,datum("base",{type:"xyz",x:0,y:0,z:50,reverse:false}));
+    p = putDatum(p,datum("shaft",{type:"normal",plane:"plane:YZ",point:"datum:base",reverse:false}));
+    const entities = polygon([[0,0],[50,0],[50,20],[0,20]]);
+    p = putSketch(p,{plane:"Datum",datum:"station",name:"Rectangle",id:"s",visible:true,archived:false,entities,constraints:[]});
+    p = putRevolve(p,{kind:"revolve",target:"rev",inputs:["sketch:s"],output:"body",profile:regions(entities)[0].ref,
+      parameters:{axis:{datum:"shaft"},angle:2*Math.PI,direction:"forward"}},part("body",{kind:"Revolution"}));
+    assert.deepEqual(p.features.at(-1)!.inputs,["sketch:s","datum:shaft"]);
+    const solid = (await engine.build(p)).get("body")!;
+    near(solid.volume,20000*Math.PI); near(solid.bounds.zmin,30); near(solid.bounds.zmax,70);
+    await assert.rejects(engine.build(putDatum(p,datum("station",offset("plane:XY",55)))),/sketch plane/);
+    assert.equal((await engine.build(p)).get("body"),solid);
   } finally { engine.dispose(); }
 });
