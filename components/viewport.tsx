@@ -12,6 +12,8 @@ import type { SceneData } from "../lib/geometry";
 import type { Solid } from "../lib/kernel";
 import type { Editor } from "./use-editor";
 import { WorldSketch } from "./sketch/world";
+import { DatumGuides } from "./datum-guides";
+import type { Resolved } from "../lib/construction";
 import { samples } from "../lib/drawing";
 import { world, type Sketch } from "../lib/sketch";
 import { Highlight, Picking } from "./selection";
@@ -26,13 +28,20 @@ export const views = Object.keys(directions);
 const radians = (v: Vector) => v.map(T.MathUtils.degToRad) as Vector;
 const tuple = (v: number[]) => v.map(n => +n.toFixed(6)) as Vector;
 
-function bounds(parts: Part[], sketches: Sketch[], scene: SceneData) {
+function bounds(parts: Part[], sketches: Sketch[], scene: SceneData, guides:Resolved[]) {
   const box = new T.Box3();
   for (const part of parts) {
     const solid = scene.get(part.id);
     if (solid) box.union(placedBounds(part, solid));
   }
   const point = new T.Vector3();
+  for (const g of guides) {
+    if (g.kind==="plane") {
+      for (const x of [-50,50]) for (const y of [-40,40]) box.expandByPoint(point.set(...world(g.frame,[x,y])));
+    } else if (g.kind==="axis") {
+      for (const length of [-70,70]) box.expandByPoint(point.set(...g.point).addScaledVector(new T.Vector3(...g.direction),length));
+    } else box.expandByPoint(point.set(...g.point));
+  }
   for (const sketch of sketches) for (const entity of sketch.entities) {
     for (const p of samples(entity)) box.expandByPoint(point.set(...world(scene.basis(sketch), p)));
   }
@@ -111,10 +120,11 @@ function Body({ part, solid, editor, over }: { part: Part; solid: Solid; editor:
 // Mounted on explicit framing only. Editing a dimension should never reset the orbit.
 export type ViewMemory = { view: string; frame: number; position: T.Vector3; target: T.Vector3; zoom: number };
 type Bookmark = { memory: RefObject<ViewMemory | null> };
-function Rig({ view, parts, sketches, scene, orient, memory, frame }: Bookmark & {
+function Rig({ view, parts, sketches, scene, orient, memory, frame, guides }: Bookmark & {
+  guides: Resolved[];
   view: string; frame: number; parts: Part[]; sketches: Sketch[]; scene: SceneData; orient: (q: T.Quaternion) => void;
 }) {
-  const [{ center, span }] = useState(() => bounds(parts, sketches, scene));
+  const [{ center, span }] = useState(() => bounds(parts, sketches, scene, guides));
   const { camera, size, invalidate } = useThree();
   const orbit = useRef<ComponentRef<typeof OrbitControls>>(null);
   const flat = !["Perspective", "Isometric"].includes(view);
@@ -177,8 +187,8 @@ export class GraphicsBoundary extends Component<{ children: ReactNode }, { faile
   }
 }
 
-type Props = Bookmark & { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean };
-export default function Viewport({ editor, view, choose, grid, axes, memory }: Props) {
+type Props = Bookmark & { editor: Editor; view: string; choose: (view: string) => void; grid: boolean; axes: boolean; guides:boolean };
+export default function Viewport({ editor, view, choose, grid, axes, guides, memory }: Props) {
   const [rotation, orient] = useState(() => new T.Quaternion());
   const [hovered, setHover] = useState<Pick>();
   const hover = useCallback((item?: Pick) => setHover(old => samePick(old, item) ? old : item), []);
@@ -187,6 +197,10 @@ export default function Viewport({ editor, view, choose, grid, axes, memory }: P
   const over = owner && hovered && hovered.element.kind === editor.mode &&
     editor.scene.get(owner.id)?.topology[hovered.element.kind][hovered.element.id] === hovered.element ? hovered : undefined;
   const sketches = editor.isolated ? [] : editor.project.sketches.filter(s => s.visible && !s.archived);
+  const visible = guides && !editor.isolated ? editor.project.features.flatMap(f=>{
+    const value = f.kind==="datum" && f.visible && editor.scene.datums.get(f.target);
+    return value ? [{id:f.target,value}] : [];
+  }) : [];
   const up: Vector = view === "Top" ? [0, 1, 0] : view === "Bottom" ? [0, -1, 0] : [0, 0, 1];
   const gridRotation: Vector = ["Left", "Right"].includes(view) ? [0, 0, Math.PI / 2]
     : ["Front", "Back"].includes(view) ? [0, 0, 0] : [Math.PI / 2, 0, 0];
@@ -196,12 +210,13 @@ export default function Viewport({ editor, view, choose, grid, axes, memory }: P
       gl={{ antialias: true, alpha: true, logarithmicDepthBuffer: true }}
       onPointerMissed={() => { if (editor.mode === "body") editor.select(""); }}>
       {editor.mode !== "body" && <Picking editor={editor} hover={hover} />}
-      <Rig key={editor.frame} frame={editor.frame} memory={memory} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} />
+      <Rig key={editor.frame} frame={editor.frame} memory={memory} view={view} parts={parts} sketches={sketches} scene={editor.scene} orient={orient} guides={visible.map(g=>g.value)} />
       <StudioLight />
       {grid && <Grid infiniteGrid rotation={gridRotation} cellSize={10} sectionSize={50}
         cellColor="#bcc5ce" sectionColor="#abb7c3" cellThickness={0.55} sectionThickness={0.85}
         fadeDistance={650} fadeStrength={1.4} side={T.DoubleSide} />}
       {axes && <axesHelper args={[115]} />}
+      {visible.map(({id,value})=><DatumGuides key={id} value={value} />)}
       {["Perspective", "Isometric"].includes(view) &&
         <mesh receiveShadow position={[0, 0, -0.12]} raycast={() => null}>
           <planeGeometry args={[600, 600]} />

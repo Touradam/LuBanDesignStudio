@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2, LayoutGrid,
   FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2, Variable,
-  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X, CircleDot, Spline, Cone,
+  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X, CircleDot, Spline, Cone, DraftingCompass, MoveDiagonal, Crosshair,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
@@ -20,6 +20,7 @@ import { finishModes } from "../components/finish/details";
 import { canSketch, resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
 import type { Form, Machining, Pattern } from "../lib/features";
+import { datumType, type Construction, type Resolved } from "../lib/construction";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
@@ -28,6 +29,7 @@ const RevolveStudio = dynamic(() => import("../components/revolve"), { ssr: fals
 const PatternStudio = dynamic(() => import("../components/patterns"), { ssr: false });
 const MachiningStudio = dynamic(() => import("../components/machining"), { ssr: false });
 const FormStudio = dynamic(() => import("../components/forms"), { ssr: false });
+const Construct = dynamic(() => import("../components/construct"), { ssr: false });
 const CombineStudio = dynamic(() => import("../components/combine/studio"), { ssr: false });
 const FinishStudio = dynamic(() => import("../components/finish/studio"), { ssr: false });
 const tools = [
@@ -78,6 +80,21 @@ export default function Studio() {
   const [drag, setDrag] = useState(false);
   const [menu, setMenu] = useState(false);
   const [parameters, setParameters] = useState(false);
+  const [constructing,setConstructing] = useState<{kind:Resolved["kind"];existing?:Construction}>();
+  const [constructMenu,showConstruct] = useState(false);
+  const [guides,setGuides] = useState(true);
+  const datums = e.project.features.filter(f=>f.kind==="datum");
+  const stations = datums.filter(f=>datumType(f.spec)==="plane");
+  function construct(item:Construction | Resolved["kind"]) {
+    if (locked) return;
+    showConstruct(false); e.setError("");
+    setConstructing(typeof item==="string" ? {kind:item} : {kind:datumType(item.spec),existing:item});
+  }
+  function onPlane(item:Construction) {
+    picker.current?.close();
+    editSketch({id:crypto.randomUUID(),name:`Sketch ${e.project.sketches.length+1}`,plane:"Datum",datum:item.target,
+      entities:[],constraints:[],visible:true,archived:false});
+  }
   const upload = useRef<HTMLInputElement>(null);
   const help = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLDialogElement>(null);
@@ -183,6 +200,8 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      if (constructing) return;
+      if (constructMenu) { if (event.key==="Escape") showConstruct(false); return; }
       if (parameters || sketch || extrusion || revolution || combining || finishing || patterning || machining || forming || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
@@ -214,6 +233,13 @@ export default function Studio() {
     return () => window.removeEventListener("keydown", shortcut);
   });
 
+  if (constructing) return <Construct editor={e} {...constructing} close={applied=>{
+    setConstructing(undefined); e.setError("");
+    if (applied) {
+      if (!constructing.existing) setGuides(true);
+      if (window.innerWidth<=1000) { setLeft(false); setRight(false); }
+    }
+  }} />;
   if (forming) return <FormStudio editor={e} {...forming} close={applied => {
     setForming(undefined);
     if (applied) {
@@ -319,9 +345,10 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} pattern={pattern} machine={machine} form={form} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} pattern={pattern} machine={machine} form={form}
+        construct={construct} onPlane={onPlane} guides={guides} toggleGuides={()=>setGuides(v=>!v)} /></aside>}
       <section className="viewport" aria-label="Model viewport">
-        <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} memory={camera} />
+        <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} guides={guides} memory={camera} />
         <div className="rail">
           {!left && <IconButton icon={PanelLeft} title="Open explorer" click={() => panel("left")} />}
           <div className="segmented">
@@ -336,6 +363,20 @@ export default function Studio() {
           <Button size="sm" variant="outline" className="create-sketch" aria-label="Parameters" title="Parameters"
             disabled={locked} onClick={() => { e.setError(""); setParameters(true); }}>
             <Variable size={16} /><span>Parameters</span></Button>
+          <div className="relative">
+            <Button size="sm" variant="outline" className="create-sketch" aria-label="Construct" title="Construct"
+              disabled={locked} aria-expanded={constructMenu} onClick={()=>showConstruct(!constructMenu)}>
+              <DraftingCompass size={16}/><span>Construct</span><ChevronDown size={13}/>
+            </Button>
+            {constructMenu && <>
+              <div className="dismiss" onClick={()=>showConstruct(false)} />
+              <div className="menu" style={{left:"auto",right:0,width:155}}>
+                <Button onClick={()=>construct("plane")}><Layers/>Plane</Button>
+                <Button onClick={()=>construct("axis")}><MoveDiagonal/>Axis</Button>
+                <Button onClick={()=>construct("point")}><Crosshair/>Point</Button>
+              </div>
+            </>}
+          </div>
         </div>
         {!right && <div className="right-toggle"><IconButton title="Open inspector" icon={PanelRight} click={() => panel("right")} /></div>}
         <div className="tools" inert={locked}>
@@ -372,7 +413,7 @@ export default function Studio() {
         </div>
         <div className="view-caption"><span />{flat ? "Drag to pan" : "Drag to orbit"} · Scroll to zoom</div>
         {e.busy && <div className="loading"><LoaderCircle className="animate-spin" size={16} />Building solids</div>}
-        {!e.busy && !e.project.parts.length && !e.project.sketches.length && <div className="empty"><BoxSelect size={30} />Choose a solid or create a sketch</div>}
+        {!e.busy && !e.project.parts.length && !e.project.sketches.length && !datums.length && <div className="empty"><BoxSelect size={30} />Choose a solid or create a sketch</div>}
         {e.preview && !parameters && <div className="preview-bar">Preview only
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
@@ -403,6 +444,13 @@ export default function Studio() {
           </svg>
           {plane}<small>{["Top", "Front", "Right"][i]}</small>
         </button>)}</div>
+        {!!stations.length && <div className="mt-4">
+          <h3>Construction planes</h3>
+          <div className="max-h-56 overflow-auto">{stations.map(f=>
+            <Button className="w-full justify-start" key={f.target} onClick={()=>onPlane(f)}>
+              <Layers size={16}/><span className="truncate">{f.name}</span>
+            </Button>)}</div>
+        </div>}
       </div>
     </dialog>
     <dialog ref={help}>

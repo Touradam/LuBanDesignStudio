@@ -2,10 +2,11 @@ import { useState, type FormEvent } from "react";
 import {
   Archive, Box, Boxes, Check, ChevronDown, ChevronRight, CircleDot, Command, Copy, Crosshair,
   Cylinder, Eye, EyeOff, Folder, FolderOpen, Focus, Layers3, Link2, Move3D, Plus, Rotate3D, RotateCw, Ruler,
-  ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, Blend, type LucideIcon,
+  ArchiveRestore, PenLine, Scan, Settings2, X, SquarePlus, SquareMinus, Blend, Layers, MoveDiagonal, type LucideIcon,
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import { linkedName } from "../lib/bindings";
+import { datumType, type Construction } from "../lib/construction";
 import { formOwner, type Form, type Machining, type Pattern } from "../lib/features";
 import { slots } from "../lib/patterns";
 import type { Editor } from "./use-editor";
@@ -73,7 +74,44 @@ type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?
   machine?: (f: Machining) => void;
   form?: (f: Form) => void;
   combine: (f?: Combine) => void; finish: OpenFinish; pattern?: (f: Pattern) => void };
-export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern, machine, form }: FeatureActions & { editor: Editor; close: () => void }) {
+type ConstructionActions = {
+  construct:(item:Construction)=>void; onPlane:(item:Construction)=>void;
+  guides:boolean; toggleGuides:()=>void;
+};
+function ConstructionTree({editor:e,construct,onPlane,guides,toggleGuides}:ConstructionActions & {editor:Editor}) {
+  const items = e.project.features.filter(f=>f.kind==="datum");
+  const [details,inspect] = useState("");
+  if (!items.length) return null;
+  const title = (id:string) => id.startsWith("plane:") ? id.slice(6) :
+    id.startsWith("sketch:") ? e.project.sketches.find(s=>s.id===id.slice(7))?.name : stateName(e.project,id);
+  return <>
+    <div className="sketch-heading text-xs">Construction Geometry
+      <IconButton icon={guides ? Eye : EyeOff} title={`${guides?"Hide":"Show"} construction geometry`} click={toggleGuides} />
+    </div>
+    {items.map(f=>{
+      const kind = datumType(f.spec), id = featureId(f);
+      const Icon = kind==="plane" ? Layers : kind==="axis" ? MoveDiagonal : Crosshair;
+      const toggle = () => void e.edit({...e.project,features:e.project.features.map(item=>
+        item===f ? {...item,visible:!f.visible} : item)},"Reference visibility");
+      return <div key={id}>
+        <div className="sketch-row">
+          <button aria-label={`Edit ${kind} ${f.name}`} title={`Edit ${f.name}`} onClick={()=>construct(f)}>
+            <Icon size={15}/><span>{f.name}</span>
+          </button>
+          {kind==="plane" && <IconButton icon={PenLine} title={`Sketch on ${f.name}`} click={()=>onPlane(f)} />}
+          <IconButton icon={Link2} active={details===id} title={`Dependencies of ${f.name}`} click={()=>inspect(details===id?"":id)} />
+          <IconButton icon={f.visible?Eye:EyeOff} title={`${f.visible?"Hide":"Show"} ${f.name}`} click={toggle} />
+        </div>
+        {details===id && <div className="hint px-3 pb-2 break-words">
+          <p>Inputs: {[...f.inputs.map(title),...e.project.bindings.filter(b=>b.target.startsWith(`${id}:`))
+            .map(b=>linkedName(e.project,b.target))].join(", ") || "Independent"}</p>
+          <p>Used by: {e.project.features.filter(other=>other.inputs.includes(id)).map(other=>title(featureId(other))).join(", ") || "None"}</p>
+        </div>}
+      </div>;
+    })}
+  </>;
+}
+export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern, machine, form, ...actions }: FeatureActions & ConstructionActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   const visible = e.project.parts.filter(p =>
@@ -88,6 +126,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
         parts={e.project.parts.filter(p => p.group === group)} />)}
       {!groups.length && <p className="hint px-3">Choose a solid from the toolbar to start your assembly.</p>}
       {e.isolated && <Button className="mt-3 w-full" variant="outline" onClick={() => e.isolate(false)}>Exit isolation</Button>}
+      <ConstructionTree editor={e} {...actions} />
       <div className="sketch-heading">Sketches
         <IconButton icon={Plus} title="New sketch" click={() => editSketch()} />
       </div>
@@ -173,6 +212,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
+              : f.kind === "datum" ? `${datumType(f.spec)} · ${f.name}`
               : "faces" in f ? `${f.kind} · ${f.name}` : "spec" in f ? `${f.spec.kind} · ${f.name}`
               : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
               : f.kind === "modify" || f.kind === "finish" || f.kind === "turn" ? `${f.operation} · ${f.name}`

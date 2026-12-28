@@ -3,6 +3,7 @@ import { Bounds, OrbitControls } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Check, LayoutGrid } from "lucide-react";
 import type { Binding } from "../lib/bindings";
+import { datumType } from "../lib/construction";
 import { displayed, featureId, type Pattern } from "../lib/features";
 import { Geometry, type SceneData } from "../lib/geometry";
 import { message, putPattern, type Project } from "../lib/model";
@@ -24,7 +25,8 @@ const fields = {
 } as const;
 type Key = keyof typeof fields;
 type Kind = keyof typeof names;
-const keyOf = (v: string | Reference) => typeof v === "string" ? v : JSON.stringify(v);
+const keyOf = (v: string | Reference | { datum: string }) =>
+  typeof v === "string" ? v : "datum" in v ? `datum:${v.datum}` : JSON.stringify(v);
 
 export function useCandidate(project?: Project) {
   const [engine] = useState(() => new Geometry());
@@ -73,8 +75,9 @@ export default function PatternStudio({ editor: e, existing, close }: {
   editor: Editor; existing?: Pattern; close: (applied: boolean) => void;
 }) {
   const { project, scene } = e, s = existing?.spec;
-  const prior = useMemo(() => existing ? project.features.slice(0, project.features.indexOf(existing)) : project.features,
-    [project, existing]);
+  const prior = useMemo(() => existing
+    ? project.features.slice(0, project.features.findIndex(f => featureId(f) === featureId(existing)))
+    : project.features, [project, existing]);
   const bodies = project.parts.filter(p => p.group !== "Archive" && p.shape.kind !== "Instance" &&
     prior.some(f => f.kind === "body" ? f.target === p.id : "output" in f && f.output === p.id));
   const tools = prior.filter(f => (f.kind === "modify" || f.kind === "turn" || f.kind === "hole") && bodies.some(p => p.id === f.body));
@@ -130,10 +133,11 @@ export default function PatternStudio({ editor: e, existing, close }: {
         const v = Number(values[key]);
         return dimension === "angle" ? v * Math.PI / 180 : dimension === "length" ? v * e.factor : v;
       };
-      const spec: PatternSpec = patternSchema.parse(kind === "mirror" ? { kind, plane: refs.get(plane) ?? plane, offset: read("offset") }
-        : { kind, count: read("count"), axis: refs.get(axis) ?? axis, reverse,
+      const selected = (key: string) => key.startsWith("datum:") ? { datum: key.slice(6) } : refs.get(key) ?? key;
+      const spec: PatternSpec = patternSchema.parse(kind === "mirror" ? { kind, plane: selected(plane), offset: read("offset") }
+        : { kind, count: read("count"), axis: selected(axis), reverse,
           ...kind === "circular" ? { angle: read("angle") } : { spacing: read("spacing"), ...(rect && {
-            second: { axis: refs.get(cross) ?? cross, count: read("rows"), spacing: read("pitch"), reverse: back },
+            second: { axis: selected(cross), count: read("rows"), spacing: read("pitch"), reverse: back },
           }) } });
       const common = { kind: "pattern" as const, target, inputs: [], name, spec };
       const feature: Pattern = tool && (tool.kind === "modify" || tool.kind === "turn" || tool.kind === "hole")
@@ -167,10 +171,12 @@ export default function PatternStudio({ editor: e, existing, close }: {
     </div>;
   }
   function reference(label: string, value: string, set: (key: string) => void) {
-    const datum = kind === "mirror";
+    const plane = kind === "mirror";
     return <label>{label}<select className="control" aria-label={label} value={value} onChange={ev => set(ev.target.value)}>
-      {(datum ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(k => <option key={k} value={k}>{k} {datum ? "plane" : "axis"}</option>)}
-      {[...refs].map(([key, ref]) => (datum ? ref.type === "plane" : ref.type === "line" ||
+      {(plane ? ["XY", "XZ", "YZ"] : ["X", "Y", "Z"]).map(k => <option key={k} value={k}>{k} {plane ? "plane" : "axis"}</option>)}
+      {project.features.map(f => f.kind === "datum" && datumType(f.spec) === (plane ? "plane" : "axis") &&
+        <option key={featureId(f)} value={featureId(f)}>{f.name} · Construction {plane ? "plane" : "axis"}</option>)}
+      {[...refs].map(([key, ref]) => (plane ? ref.type === "plane" : ref.type === "line" ||
         (kind === "circular" && ref.type === "cylinder")) && <option key={key} value={key}>
           {project.parts.find(p => p.id === ref.body)?.name} · {ref.type} · {ref.roles.join(" / ")}
         </option>)}
@@ -210,7 +216,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
             {kind === "mirror" ? <>
               {reference("Mirror plane", plane, setPlane)}
               {field("offset")}
-              <p className="hint mb-3">Positive offsets follow the face normal or positive world axis.</p>
+              <p className="hint mb-3">Positive offsets follow the selected plane or face normal, or the positive world axis.</p>
               {!tool && <label>Result<select className="control" disabled={!!existing} value={join ? "join" : "copies"}
                 onChange={ev => setJoin(ev.target.value === "join")}>
                 <option value="copies">Independent body</option><option value="join">Join to source</option>

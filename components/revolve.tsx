@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, RotateCw } from "lucide-react";
-import { bodySteps, canRetarget, featureId, latestState, stepLimit, type RevolveFeature, type Turn } from "../lib/features";
+import { datumType } from "../lib/construction";
+import { bodySteps, canRetarget, featureId, latestState, orderFeatures, stepLimit, type RevolveFeature, type Turn } from "../lib/features";
 import { message, zero, type Part } from "../lib/model";
 import { evaluate } from "../lib/parameters/graph";
 import { inUnit } from "../lib/parameters/math";
@@ -15,7 +16,7 @@ import type { Editor } from "./use-editor";
 type Props = { editor: Editor; initial: Sketch; existing?: RevolveFeature | Turn; close: (applied: boolean) => void };
 const modes = { new: "New Body", join: "Join", cut: "Cut" };
 type Mode = keyof typeof modes;
-const axisKey = (a: Revolve["axis"]) => typeof a === "string" ? a : `line:${a.line}`;
+const axisKey = (a: Revolve["axis"]) => typeof a === "string" ? a : "datum" in a ? `datum:${a.datum}` : `line:${a.line}`;
 
 function validated<T>(build: () => T): T | { error: string; feature?: never; recipe?: never } {
   try { return build(); }
@@ -48,14 +49,24 @@ export default function RevolveStudio({ editor: e, initial, existing, close }: P
   const result = useRegions(source);
   const items = result?.items ?? [];
   const region = selection ? items.find(r => r.ref === selection) : items.length === 1 ? items[0] : undefined;
+  const guide = useMemo(() => validated(() => resolveAxis(source, axis, e.scene.datums, e.scene.basis(source))),
+    [source, axis, e.scene]);
   const draft = useMemo(() => validated(() => {
     if (!region) return;
     const parameters = { axis, direction, angle };
     const input = `sketch:${source.id}`, profile = region.ref;
-    const recipe = revolution(e.scene.basis(source), source, region, parameters);
+    const datum = typeof axis === "object" && "datum" in axis ? axisKey(axis) : undefined;
+    // A later construction axis can be independent or depend on this very solid.
+    if (existing && datum) orderFeatures(e.project.features.map(f => {
+      if (featureId(f) !== featureId(existing)) return f;
+      return existing.kind === "revolve" ? { ...existing, inputs: [input, datum] }
+        : { ...existing, inputs: [input, existing.inputs[1], datum] };
+    }));
+    const recipe = revolution(e.scene.basis(source), source, region, parameters, e.scene.datums);
     checkRevolution(recipe);
     if (operation === "new") {
-      const feature: RevolveFeature = { kind: "revolve", target: id, profile, parameters, output: body.id, inputs: [input] };
+      const feature: RevolveFeature = { kind: "revolve", target: id, profile, parameters, output: body.id,
+        inputs: datum ? [input, datum] : [input] };
       return { recipe, feature, error: undefined };
     }
     const target = e.project.parts.find(p => p.id === targetId);
@@ -64,13 +75,13 @@ export default function RevolveStudio({ editor: e, initial, existing, close }: P
       throw Error(`The project already has ${stepLimit} modification steps. Choose New Body.`);
     const predecessor = edit?.body === target.id ? edit.inputs[1] : latestState(e.project.features, target.id);
     const feature: Turn = { kind: "turn", operation, name: modes[operation], target: id, profile, parameters,
-      body: target.id, inputs: [input, predecessor] };
+      body: target.id, inputs: datum ? [input, predecessor, datum] : [input, predecessor] };
     return { recipe: e.scene.extend(target, source, region, feature), feature, error: undefined };
-  }), [region, axis, direction, angle, operation, id, body.id, targetId, edit, source, e.project.parts, e.project.features, e.scene]);
+  }), [region, axis, direction, angle, operation, id, body.id, targetId, edit, existing, source, e.project.parts, e.project.features, e.scene]);
   const preview = usePreview(draft?.recipe);
   const solid = preview?.solid;
   const change = solid?.turns?.at(-1);
-  const error = result?.error || draft?.error || preview?.error || e.error;
+  const error = result?.error || ("error" in guide && guide.error) || draft?.error || preview?.error || e.error;
   const volume = (v: number) => `${format(v / e.factor ** 3)} ${e.units}³`;
   async function apply() {
     const feature = draft?.feature;
@@ -100,7 +111,7 @@ export default function RevolveStudio({ editor: e, initial, existing, close }: P
         <section>
           <div className="panel-head">Profile and axis <small>{supportLabel(e.project, source)}</small></div>
           <Picker sketch={source} items={items} selected={region?.ref} select={pick} invalid={!!result?.error}
-            axis={resolveAxis(source, axis)} />
+            axis={"error" in guide ? undefined : guide} />
         </section>
         <section>
           <div className="panel-head">Solid preview <small>{operation === "new" ? "Before placement" : "Target local"}</small></div>
@@ -140,9 +151,12 @@ export default function RevolveStudio({ editor: e, initial, existing, close }: P
             <label>Axis<select className="control" aria-label="Revolve axis" value={axisKey(axis)}
               onChange={ev => {
                 const key = ev.target.value;
-                setAxis(key === "vertical" || key === "horizontal" ? key : { line: key.slice(5) });
+                setAxis(key === "vertical" || key === "horizontal" ? key :
+                  key.startsWith("datum:") ? { datum: key.slice(6) } : { line: key.slice(5) });
               }}>
               <option value="horizontal">Horizontal axis</option><option value="vertical">Vertical axis</option>
+              {e.project.features.map(f => f.kind === "datum" && datumType(f.spec) === "axis" &&
+                <option key={featureId(f)} value={featureId(f)}>{f.name} · Construction axis</option>)}
               {source.entities.map((line, i) => line.kind === "line" && <option key={line.id} value={`line:${line.id}`}>
                 {line.construction ? "Centerline" : "Line"} {i + 1} · {format(line.a[0] / e.factor)}, {format(line.a[1] / e.factor)}
               </option>)}

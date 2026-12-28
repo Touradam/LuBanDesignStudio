@@ -14,7 +14,7 @@ import { linkedName } from "../../lib/bindings";
 type Props = { session: Session; editor: Editor };
 function Placement({ session: s, editor: e }: Props) {
   const mode = s.tool;
-  const [u, v] = s.sketch.plane;
+  const [u, v] = s.sketch.plane === "Datum" ? "UV" : s.sketch.plane;
   const sizes = mode === "rectangle" || mode === "center" ? ["Width", "Height"]
     : mode === "line" || mode === "polyline" ? ["Length", "Angle"]
     : mode === "circle" ? ["Radius"] : [];
@@ -52,7 +52,7 @@ function Placement({ session: s, editor: e }: Props) {
 }
 
 function Parameters({ session: s, editor: e, item }: Props & { item: Entity }) {
-  const [u, v] = s.sketch.plane;
+  const [u, v] = s.sketch.plane === "Datum" ? "UV" : s.sketch.plane;
   const size = s.sketch.constraints.find(c => s.links.has(c.id) && c.refs.every(r => r.entity === item.id) &&
     (c.type === "length" || c.type === "distance" || c.type === "radius" || c.type === "diameter"));
   const linked = size && s.links.get(size.id);
@@ -91,7 +91,12 @@ export function SketchInspector({ session: s, editor: e }: Props) {
       <span className="plane-tag">{s.sketch.plane}</span>
     </div>
     <div className="panel-scroll" ref={panel}>
-      {s.sketch.plane !== "UV" && s.tool === "select" && !s.picked.length && <div className="section">
+      {s.sketch.plane === "Datum" && <div className="section">
+        <h3>Construction plane</h3>
+        <p className="break-words">{supportLabel(e.project,s.sketch)}</p>
+        <p className="hint">Draw in local U/V coordinates. Edit the shared plane in Construction Geometry.</p>
+      </div>}
+      {s.sketch.plane !== "Datum" && s.sketch.plane !== "UV" && s.tool === "select" && !s.picked.length && <div className="section">
         <NumberField label="Plane offset" unit={e.units} value={(s.sketch.offset ?? 0)/e.factor}
           linked={linkedName(e.project,`offset:${s.sketch.id}`)} save={n => s.setOffset(n*e.factor)} />
         <p className="hint">Along {({ XY:"+Z", XZ:"−Y", YZ:"+X" })[s.sketch.plane]}. Link in Parameters after finishing.</p>

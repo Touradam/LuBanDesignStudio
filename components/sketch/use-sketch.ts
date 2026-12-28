@@ -192,7 +192,7 @@ export function useSketch(original: Sketch, project: Project) {
     applyRule, removeRule, links, linkedSelection, highlight, implicated: solver.implicated,
     error, warn, grid, setGrid, snapping, setSnapping, gridSnap, setGridSnap, construction, toggleConstruction,
     setOffset: (offset: number) => {
-      if (sketch.plane !== "UV") attempt(() => change({ ...sketch, offset }, { preserve: true }));
+      if (sketch.plane !== "UV" && sketch.plane !== "Datum") attempt(() => change({ ...sketch, offset }, { preserve: true }));
     },
     place, selectItem, create, edit, move, rename: (name: string) => attempt(() => change({ ...sketch, name }, { preserve: true })),
   };
