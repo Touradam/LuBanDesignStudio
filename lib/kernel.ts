@@ -11,6 +11,7 @@ import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
 import { checkRevolution, type Revolution } from "./revolve";
 import { repeatSolid, type PatternChange, type Tool } from "./repetition";
 import { shellSolid } from "./shell";
+import { checkDrill, cutter, locateDrill } from "./hole";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
 export interface Solid {
@@ -194,6 +195,15 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
     }
     try {
       if ("openings" in step) return finish({ ...upstream, ...shellSolid(k, upstream, step) });
+      if ("hole" in step) {
+        const drill = locateDrill(k, upstream, step), tool = cutter(k, stock, drill);
+        const { history, change } = booleanResult(k, stock, tool.handle, "cut", step.target, before);
+        const prefix = `drill:${step.target}:`;
+        const next = { handle: history.result, roles: evolveFaces(k, history, stock, tool.handle, roles, tool.roles,
+          step.target, prefix) };
+        checkDrill(k, next, prefix, drill.hole);
+        return finish({ ...upstream, ...next, value: change.after });
+      }
       if ("instances" in step) {
         const seed = "generator" in step && step.generator ? generators.get(step.generator) : upstream;
         if (!seed) throw Error("Missing additive or subtractive seed.");

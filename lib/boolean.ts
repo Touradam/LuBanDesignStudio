@@ -3,6 +3,7 @@ import type { Prism } from "./extrusion";
 import type { Revolution } from "./revolve";
 import type { RepeatStep } from "./repetition";
 import type { ShellStep } from "./shell";
+import type { HoleStep } from "./hole";
 import { checkMeasure } from "./face";
 import type { Combine, Modification } from "./features";
 import type { Shape } from "./model";
@@ -11,9 +12,9 @@ import type { FinishStep } from "./finish-kernel";
 export type Step = Pick<Modification, "target" | "operation" | "parameters"> & Pick<Prism, "plane" | "region"> & { input?: string };
 export type PairStep = Pick<Combine, "target" | "operation" | "tool" | "inputs"> & { matrix: number[] };
 export type TurnStep = Revolution & Pick<Step, "operation" | "target"> & { input: string };
-export type Action = Step | PairStep | FinishStep | TurnStep | RepeatStep | ShellStep;
+export type Action = Step | PairStep | FinishStep | TurnStep | RepeatStep | ShellStep | HoleStep;
 export const actionId = (s: Action) =>
-  `${"instances" in s ? s.operation === "copy" ? "body" : "pattern" :
+  `${"hole" in s ? "hole" : "instances" in s ? s.operation === "copy" ? "body" : "pattern" :
     "openings" in s ? "shell" : "tool" in s ? "combine" : "edges" in s ? "finish" : "axis" in s ? "turn" : "modify"}:${s.target}`;
 export type Base = Shape | Prism | Revolution;
 export type Chain = { kind: "Chain"; base: Base; root?: string; roots?: { id: string; base: Base }[];

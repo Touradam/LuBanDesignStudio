@@ -177,7 +177,8 @@ export class Geometry {
       if ("faces" in f) {
         const input = f.inputs[0], prior = scene.programs.get(input);
         if (!prior) throw Error(`${name}: missing machining predecessor.`);
-        const step = { input, target: f.target, operation: f.operation, direction: f.direction,
+        const step = f.kind === "hole" ? { input, target: f.target, operation: f.operation, hole: f.sizes, face: f.faces[0].roles[0] }
+          : { input, target: f.target, operation: f.operation, direction: f.direction,
           thickness: f.sizes.thickness, openings: f.faces.map(r => r.roles[0]) };
         recipe = prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
           : { kind: "Chain", root: input, base: prior, steps: [step] };

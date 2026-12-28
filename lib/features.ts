@@ -4,6 +4,7 @@ import { extrusionSchema, throughSchema } from "./extrusion";
 import { resolveAxis, revolveSchema } from "./revolve";
 import { checkEdges, edgeLimit, edgeSchema, edgeState, planarSchema } from "./reference-schema";
 import { datums, instanceId, instanceLimit, patternInputs, patternSchema, slots } from "./patterns";
+import { holeSchema } from "./hole";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
@@ -57,8 +58,10 @@ const machining = z.strictObject({ target: identifier, body: identifier, inputs:
 const shell = machining.extend({ kind: z.literal("shell"), operation: z.literal("shell"),
   faces: z.array(planarSchema).min(1).max(32), direction: z.enum(["inward", "outward"]),
   sizes: z.strictObject({ thickness: z.number().min(0.001, "Enter a positive wall thickness.").max(10000) }) });
-export type Machining = z.infer<typeof shell>;
-export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay, shell]);
+const hole = machining.extend({ kind: z.literal("hole"), operation: z.literal("cut"),
+  faces: z.tuple([planarSchema]), sizes: holeSchema });
+export type Machining = z.infer<typeof shell> | z.infer<typeof hole>;
+export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay, shell, hole]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
 export const sourceId = (feature: ProfileFeature) => feature.inputs[0].slice("sketch:".length);

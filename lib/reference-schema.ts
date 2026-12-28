@@ -20,6 +20,7 @@ export const referenceSchema = z.strictObject({
   producer,
   kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
   roles: z.array(z.union([z.string().regex(bevel),
+    z.string().regex(/^(drill:[a-zA-Z0-9_-]{1,64}|repeat:[a-zA-Z0-9_-]{1,48}:\d{1,2}(_\d{1,2})?):(shaft|floor|seat|shoulder|cone)$/),
     z.string().regex(/^(wall|rim):[a-zA-Z0-9_-]{1,64}:(start|end|[XYZ][+-]|bore|barrel|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/),
     z.string().regex(/^repeat:[a-zA-Z0-9_-]{1,48}:\d{1,2}(_\d{1,2})?:(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/),
     z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)
