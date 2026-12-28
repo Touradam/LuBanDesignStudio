@@ -159,8 +159,8 @@ test("Historical datum, deterministic body IDs, downstream finishing and guarded
   const corrupt = JSON.parse(encode(loaded));
   corrupt.revisions.at(-1).project.features.find((f: { kind: string }) => f.kind === "pattern").inputs = ["body:lost"];
   assert.throws(() => decode(JSON.stringify(corrupt)));
-  assert.throws(() => decode(encode(base).replace("luban/12", "luban/11")), /require luban\/12/);
-  assert.deepEqual(decode(encode(doc).replace("luban/12", "luban/11")), doc);
+  assert.throws(() => decode(encode(base).replace("luban/13", "luban/11")), /require luban\/12/);
+  assert.deepEqual(decode(encode(doc).replace("luban/13", "luban/11")), doc);
   engine.dispose();
 });
 

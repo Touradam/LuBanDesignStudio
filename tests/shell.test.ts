@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { adapter } from "../lib/kernel";
-import { box, commit, commitParameters, current, cylinder, putMachining } from "../lib/model";
+import { box, commit, commitParameters, current, cylinder, decode, encode, jump, patternKey, putMachining, storageKey } from "../lib/model";
+import { ProjectSlot } from "../lib/persistence";
 import { captureReference } from "../lib/references";
 import { planarSchema } from "../lib/reference-schema";
 import { blank } from "../lib/sample";
@@ -63,5 +64,26 @@ test("Named thickness drives an attached floor sketch and preserves the accepted
   near(scene.attachments.get("mount")!.body.origin[2], -12);
   await assert.rejects(engine.build(resize(60)));
   near((await engine.build(current(base))).get("A")!.volume, 62556);
+  const raw = encode(jump(base, 0));
+  assert.throws(() => decode(raw.replace("luban/13", "luban/12")), /require luban\/13/);
+  assert.throws(() => decode(raw.replace("shell:skin:thickness", "shell:missing:thickness")));
+  const reopened = decode(raw);
+  await engine.verifyHistory(reopened);
+  assert.deepEqual(jump(reopened, base.index), base);
   engine.dispose();
+});
+
+test("luban/12 migration retains the previous autosave bytes", () => {
+  const doc = commit(blank(), "Stock", assembly(part("A", box(120,80,32))));
+  const original = encode(doc).replace("luban/13", "luban/12");
+  const bytes = new Map([[patternKey, original]]);
+  const store = { getItem: (key: string) => bytes.get(key) ?? null,
+    setItem: (key: string, text: string) => bytes.set(key, text) };
+  const slot = new ProjectSlot();
+  assert.deepEqual(slot.read(store), doc);
+  assert.ok(slot.legacy);
+  slot.accept();
+  slot.write(store, encode(doc));
+  assert.equal(bytes.get(patternKey), original);
+  assert.equal(bytes.get(storageKey), encode(doc));
 });

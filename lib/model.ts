@@ -113,7 +113,7 @@ const legacySchema = z.strictObject({
 const revision = z.strictObject({ label: name, project: projectSchema });
 function history<T extends z.ZodType>(snapshot: T) {
   return z.strictObject({
-    format: z.literal("luban/12"), projectId: id,
+    format: z.literal("luban/13"), projectId: id,
     revisions: z.array(snapshot).min(1).max(historyLimit),
     index: z.int().nonnegative(),
   }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
@@ -132,7 +132,8 @@ export const finishKey = "luban:document:8";
 export const parameterKey = "luban:document:9";
 export const bindingKey = "luban:document:10";
 export const revolveKey = "luban:document:11";
-export const storageKey = "luban:document:12";
+export const patternKey = "luban:document:12";
+export const storageKey = "luban:document:13";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
@@ -164,24 +165,28 @@ function unboundHistory(hasParameters: boolean) {
 const oldDocument = unboundHistory(false);
 const parameterDocument = unboundHistory(true);
 export function migrate(input: unknown): Document {
-  const v11 = input && typeof input === "object" && "format" in input && input.format === "luban/11";
-  const doc = v11 ? documentSchema.parse({ ...input, format: "luban/12" }) : migrateLegacy(input);
+  const version = input && typeof input === "object" && "format" in input ? input.format : undefined;
+  const doc = version === "luban/11" || version === "luban/12"
+    ? documentSchema.parse({ ...input as object, format: "luban/13" }) : migrateLegacy(input);
+  if (doc.revisions.some(r => r.project.features.some(f => "faces" in f)))
+    throw Error("Shell and Hole require luban/13.");
+  if (version === "luban/12") return doc;
   if (doc.revisions.some(r => r.project.features.some(f => f.kind === "pattern")))
     throw Error("Patterns require luban/12.");
-  if (v11) return doc;
+  if (version === "luban/11") return doc;
   if (doc.revisions.some(r => r.project.features.some(f => f.kind === "revolve" || f.kind === "turn")))
     throw Error("Revolve requires luban/11.");
   return doc;
 }
 function migrateLegacy(input: unknown): Document {
   if (input && typeof input === "object" && "format" in input && input.format === "luban/10")
-    return documentSchema.parse({ ...input, format: "luban/12" });
+    return documentSchema.parse({ ...input, format: "luban/13" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/9")
-    return parameterDocument.parse({ ...input, format: "luban/12" });
+    return parameterDocument.parse({ ...input, format: "luban/13" });
   if (input && typeof input === "object" && "format" in input &&
     (input.format === "luban/4" || input.format === "luban/5" || input.format === "luban/6" ||
       input.format === "luban/7" || input.format === "luban/8")) {
-    const doc = oldDocument.parse({ ...input, format: "luban/12" });
+    const doc = oldDocument.parse({ ...input, format: "luban/13" });
     if (input.format === "luban/8") return doc;
     if (doc.revisions.some(({ project }) => project.features.some(f => f.kind === "finish") ||
       project.sketches.some(s => s.plane === "UV" && s.support.reference.roles[0].startsWith("bevel:"))))
@@ -197,10 +202,10 @@ function migrateLegacy(input: unknown): Document {
     return doc;
   }
   if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
-    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/12" });
+    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/13" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return oldDocument.parse({ ...old, format: "luban/12",
+    return oldDocument.parse({ ...old, format: "luban/13",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -208,7 +213,7 @@ function migrateLegacy(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return oldDocument.parse({
-    format: "luban/12", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/13", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -217,8 +222,8 @@ function migrateLegacy(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (typeof data?.format === "string" && /^luban\/([1-9]|10|11)$/.test(data.format)) return migrate(data);
-  if (data?.format !== "luban/12") throw Error("Unsupported project version. Open a luban/1 through luban/12 document.");
+  if (typeof data?.format === "string" && /^luban\/([1-9]|10|11|12)$/.test(data.format)) return migrate(data);
+  if (data?.format !== "luban/13") throw Error("Unsupported project version. Open a luban/1 through luban/13 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
