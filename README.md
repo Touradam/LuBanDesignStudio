@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.6D: single-user parametric CAD with associative planar sketches and offsets, named expressions, extrusion, revolution, Sweep, Loft, Shell, advanced Hole, Mirror, Linear Pattern, Circular Pattern, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.6E: single-user parametric CAD with shared construction planes, axes and points, associative sketches and offsets, named expressions, extrusion, revolution, Sweep, Loft, Shell, advanced Hole, Mirror, Linear Pattern, Circular Pattern, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -82,6 +82,20 @@ Face sketches suggest their support as target. Origin sketches with several bodi
 
 The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
 
+## Construction geometry
+
+Choose **Construct** beside **Parameters**. Select the method, choose its references and check the orange preview. Blue planes, teal axes and purple points are guides, not material. Select references by name in the explorer or the tool's reference lists. Guides let clicks pass through to the solid. A selected compatible edge or face can supply the initial reference.
+
+- **Plane:** offset an origin plane, another construction plane or a supported planar face. Or choose a midplane between distinct parallel planes, three ordered points, a rotation about an axis or a plane perpendicular to a sketch line or arc at a construction point on that segment. Signed offsets follow the source normal. Reverse changes the offset or rotation sign; for other plane methods it flips the normal.
+- **Axis:** choose two points, a straight edge, a cylindrical face, two intersecting planes, or a plane and point for a normal. Revolve requires the whole axis to lie in the sketch plane. Circular Pattern uses its position and direction. Linear Pattern uses its direction only.
+- **Point:** enter XYZ, bisect two points or a straight edge, use the center of a circular edge, or intersect an axis with a plane. Distances and coordinates can link to named lengths. Rotations can link to named angles.
+
+**Apply** adds one revision, including downstream regeneration. **Cancel** leaves the accepted document unchanged. In **Construction Geometry**, select a name to edit, the link icon for dependencies, or the eye to toggle an item. The heading eye hides all guides without changing individual settings. Hidden references still drive features.
+
+Use **Create Sketch** or a plane's pencil button to draw in its local U/V frame. Several sketches can share the plane. Extrude, Revolve, Sweep and Loft use the resulting sketch placement. Mirror can use the plane directly. For a single origin sketch the older **Plane offset** field remains available.
+
+The editable examples in `Archive/phase26e/` are `LuBan-Parametric-Reducer-V1.luban` and `LuBan-Offset-Mounting-Plate-V1.luban`. Change **Length** to move both the outlet and middle section. Change **AxisX** or **AxisY** to move the entire bolt circle. The seed is explicitly linked to those dimensions; changing only a pattern axis does not reposition its seed. Run `node --import tsx tests/construction.bench.ts --export` once with the prior examples available, then omit `--export` for repeat measurements. `node --import tsx tests/construction.browser.ts 3000` exercises the running workspace and captures both layouts.
+
 ## Sweep and Loft
 
 **Sweep a pipe or rod.** Draw a circle of radius 5 mm centered at the XY origin. In a separate XZ sketch draw a 100 mm line at 90° from the origin. Finish the open sketch, choose **Sweep**, select the profile and path, and check the blue path overlay. The expected volume is 7,853.982 mm³. A concentric inner circle makes a pipe. Paths can contain lines and three-point arcs joined end to end with matching tangents. Construction geometry is ignored.
@@ -149,7 +163,7 @@ The [parametric enclosure V2 examination](docs/phase-2.5f-enclosure-validation.m
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/14` stores sweep paths, ordered loft sections, sketch offsets, Shell openings and Hole profiles, named parameters, CAD links, editable recipes, pattern sources and slots, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/13` migrate without inferred bindings or operations. Earlier browser slots remain intact. **Older releases cannot open v14 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v14 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/15` stores construction definitions and references, sweep paths, ordered loft sections, sketch offsets, Shell openings and Hole profiles, named parameters, CAD links, editable recipes, pattern sources and slots, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/14` migrate without inferred bindings or operations. Earlier browser slots remain intact. **Older releases cannot open v15 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v15 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
