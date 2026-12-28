@@ -9,6 +9,7 @@ import type { Editor } from "../use-editor";
 import { isDrawing, type Session } from "./use-sketch";
 import { Constraints } from "./constraints";
 import { supportLabel } from "../../lib/support";
+import { linkedName } from "../../lib/bindings";
 
 type Props = { session: Session; editor: Editor };
 function Placement({ session: s, editor: e }: Props) {
@@ -90,6 +91,11 @@ export function SketchInspector({ session: s, editor: e }: Props) {
       <span className="plane-tag">{s.sketch.plane}</span>
     </div>
     <div className="panel-scroll" ref={panel}>
+      {s.sketch.plane !== "UV" && s.tool === "select" && !s.picked.length && <div className="section">
+        <NumberField label="Plane offset" unit={e.units} value={(s.sketch.offset ?? 0)/e.factor}
+          linked={linkedName(e.project,`offset:${s.sketch.id}`)} save={n => s.setOffset(n*e.factor)} />
+        <p className="hint">Along {({ XY:"+Z", XZ:"−Y", YZ:"+X" })[s.sketch.plane]}. Link in Parameters after finishing.</p>
+      </div>}
       {s.sketch.plane === "UV" && <div className="section">
         <h3>Support <small>Read only</small></h3>
         <p className="break-words">{supportLabel(e.project, s.sketch)}</p>

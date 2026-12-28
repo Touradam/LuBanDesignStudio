@@ -52,7 +52,7 @@ export default function SketchStudio({ editor: e, initial, close }: {
   return <main className="sketch-mode">
     <header>
       <PenLine size={21} color="#e65a19" /><strong>Sketch</strong>
-      <span className="plane-tag truncate max-w-[30vw]">{supportLabel(e.project, initial)}</span>
+      <span className="plane-tag truncate max-w-[30vw]">{supportLabel(e.project, s.sketch)}</span>
       <div className="divider" />
       <IconButton icon={Undo2} title="Undo sketch edit" disabled={!s.history.index || e.busy || s.busy} click={() => s.revise(-1)} />
       <IconButton icon={Redo2} title="Redo sketch edit" disabled={s.history.index === s.history.steps.length - 1 || e.busy || s.busy} click={() => s.revise(1)} />

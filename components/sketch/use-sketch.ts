@@ -191,6 +191,9 @@ export function useSketch(original: Sketch, project: Project) {
     busy, auto, setAuto, symbols, setSymbols, dimensions, setDimensions, placing, setPlacing, editing, setEditing,
     applyRule, removeRule, links, linkedSelection, highlight, implicated: solver.implicated,
     error, warn, grid, setGrid, snapping, setSnapping, gridSnap, setGridSnap, construction, toggleConstruction,
+    setOffset: (offset: number) => {
+      if (sketch.plane !== "UV") attempt(() => change({ ...sketch, offset }, { preserve: true }));
+    },
     place, selectItem, create, edit, move, rename: (name: string) => attempt(() => change({ ...sketch, name }, { preserve: true })),
   };
 }

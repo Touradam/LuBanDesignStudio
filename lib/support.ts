@@ -9,12 +9,12 @@ import type { Region } from "./regions";
 import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
 import { resolveReference, type Reference } from "./references";
 import { originalRole, supportRole, supportSchema, type FaceSupport } from "./reference-schema";
-import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
+import { frames, frameOf, originBasis, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
 
 export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame; paths?: XY[][] };
-function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, Attachment>) {
-  if (sketch.plane !== "UV") return bodyFrame(part, frames[sketch.plane]);
+export function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, Attachment>) {
+  if (sketch.plane !== "UV") return bodyFrame(part, frameOf(originBasis(sketch)));
   const attachment = attachments.get(sketch.id);
   if (!attachment) throw Error(`${sketch.name}: missing upstream sketch frame.`);
   return sketch.support.reference.body === part.id ? attachment.body : bodyFrame(part, attachment.world);
@@ -64,14 +64,14 @@ export class EvaluatedScene extends Map<string, Solid> {
       steps: [...actions.values(), { target: f.target, tool: f.tool, inputs: f.inputs, operation: f.operation, matrix }] };
   }
   basis(sketch: Sketch): Basis {
-    if (sketch.plane !== "UV") return sketch.plane;
+    if (sketch.plane !== "UV") return originBasis(sketch);
     const resolved = this.attachments.get(sketch.id);
     if (!resolved) throw Error(`${sketch.name}: unresolved supporting face.`);
     return resolved.world;
   }
 }
 export function supportLabel(project: Project, sketch: Sketch) {
-  if (sketch.plane !== "UV") return sketch.plane;
+  if (sketch.plane !== "UV") return sketch.offset ? `${sketch.plane} · ${sketch.offset} mm` : sketch.plane;
   const ref = sketch.support.reference;
   const name = project.parts.find(p => p.id === ref.body)?.name;
   const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
@@ -117,7 +117,7 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
     const sketch = project.sketches.find(s => s.id === source);
     if (!sketch) throw Error("Missing source sketch.");
     const basis = generator ? toolFrame(origin, sketch, sourceFrames)
-      : sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frames[sketch.plane];
+      : sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frameOf(originBasis(sketch));
     if (!basis) throw Error("Missing upstream sketch frame.");
     datum = intoTarget(basis);
     axis = new Vector3(...datum.normal);

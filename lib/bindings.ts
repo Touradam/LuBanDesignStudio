@@ -8,7 +8,7 @@ import { solve } from "./solver";
 import { setPatternValues, syncInstances } from "./pattern-model";
 
 const link = z.strictObject({
-  target: z.string().regex(/^(?:(sketch|pattern|shell|hole):[a-zA-Z0-9_-]{1,64}|extrude|modify|finish|revolve|turn):[a-zA-Z0-9_-]{1,64}$/),
+  target: z.string().regex(/^(?:(sketch|pattern|shell|hole):[a-zA-Z0-9_-]{1,64}|offset|extrude|modify|finish|revolve|turn):[a-zA-Z0-9_-]{1,64}$/),
   parameter: identifier,
 }).readonly();
 export type Binding = z.infer<typeof link>;
@@ -61,6 +61,8 @@ export function consumers(project: Project) {
       items.push({ target: featureId(f), label: `${f.name} · ${size}`, dimension: "length", value: f.size });
     }
   }
+  for (const s of project.sketches) if (s.plane !== "UV")
+    items.push({ target: `offset:${s.id}`, label: `${s.name} · plane offset`, dimension: "length", value: s.offset ?? 0 });
   return items;
 }
 
@@ -75,7 +77,7 @@ export function affectedConsumers(project: Project, id: string) {
   const affected = new Set<string>(), result: string[] = [];
   for (const { target, parameter } of project.bindings) if (ids.has(parameter)) {
     result.push(labels.get(target)!);
-    affected.add(/^(sketch|pattern|shell|hole):/.test(target) ? target.slice(0, target.lastIndexOf(":")) : target);
+    affected.add(/^(sketch|pattern|shell|hole):/.test(target) ? target.slice(0, target.lastIndexOf(":")) : target.replace(/^offset:/,"sketch:"));
   }
   for (const f of orderFeatures(project.features)) {
     if (affected.has(featureId(f)) || !f.inputs.some(input => affected.has(input))) continue;
@@ -102,7 +104,7 @@ function substitutions(project: Project, editing: boolean) {
     if (!editing) throw Error(`${item.label} is linked. Edit or unlink it in Parameters.`);
     if (/^(revolve|turn):/.test(target) && !(value > 0 && value <= 2 * Math.PI))
       throw Error(`${item.label}: use an angle above 0° and at most 360°.`);
-    if (item.dimension === "length" && !/^(sketch|pattern|hole):/.test(target) && (value < 0.001 || value > 10000))
+    if (item.dimension === "length" && !/^(sketch|pattern|hole|offset):/.test(target) && (value < 0.001 || value > 10000))
       throw Error(`${item.label}: use a value from 0.001 to 10000 mm.`);
     updates.set(target, value);
   }
@@ -118,7 +120,9 @@ export function resolveBindings(base: Project, changes: Changes, bindings: reado
   const candidate = { ...base, parameters, bindings: bindingsSchema.parse(bindings) };
   const updates = substitutions(candidate, true);
   if (!updates.size) return candidate;
-  const sketches = base.sketches.map(s => {
+  const sketches = base.sketches.map(original => {
+    const offset = updates.get(`offset:${original.id}`);
+    const s = original.plane !== "UV" && offset !== undefined ? { ...original, offset } : original;
     let changed = false;
     const constraints = s.constraints.map(c => {
       const value = updates.get(`sketch:${s.id}:${c.id}`);
