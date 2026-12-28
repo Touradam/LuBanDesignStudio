@@ -11,6 +11,9 @@ import { frameOf, vectorIn, world, type Frame, type XYZ } from "./sketch";
 import { checkRevolution, type Revolution } from "./revolve";
 import { repeatSolid, type PatternChange, type Tool } from "./repetition";
 import { shellSolid } from "./shell";
+import { pathSweep } from "./path-sweep";
+import { loft } from "./loft";
+import type { Base, FormRecipe } from "./boolean";
 import { checkDrill, cutter, locateDrill } from "./hole";
 import { extrusionSchema, sweepVector, throughDistance, throughSchema, type Extrusion, type Prism } from "./extrusion";
 
@@ -24,6 +27,7 @@ export interface Solid {
   profileArea?: number;
   changes?: Change[];
   turns?: BodyChange[];
+  forms?: BodyChange[];
   patterns?: PatternChange[];
   pairs?: BodyChange[];
   finishes?: FinishChange[];
@@ -35,7 +39,10 @@ export interface Solid {
   toolCenter?: [number, number, number];
 }
 export type DisplayMesh = Pick<Solid, "positions" | "normals" | "indices">;
-export type Recipe = Shape | Prism | Revolution | Chain;
+export type Recipe = Base | Chain;
+function formSolid(k: OcctKernel, recipe: FormRecipe) {
+  return recipe.kind === "Sweep" ? pathSweep(k, recipe) : loft(k, recipe);
+}
 export interface SolidKernel {
   build(shape: Recipe): Solid;
 }
@@ -146,7 +153,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
   if (!chain.steps.length || chain.steps.length > stepLimit || roots.length > chain.steps.length + 1)
     throw Error("Invalid feature count.");
   type State = { handle: ShapeHandle; value: number; roles: Map<number, string>; changes: Change[];
-    pairs: BodyChange[]; turns?: BodyChange[]; patterns?: PatternChange[]; finishes?: FinishChange[]; area?: number };
+    pairs: BodyChange[]; turns?: BodyChange[]; forms?: BodyChange[]; patterns?: PatternChange[]; finishes?: FinishChange[]; area?: number };
   const states = new Map<string, State>();
   const generators = new Map<string, Tool & { through?: Prism }>();
   function state(id: string) {
@@ -175,6 +182,7 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       solid.profileArea = next.area;
       solid.changes = next.changes;
       solid.turns = next.turns;
+      solid.forms = next.forms;
       solid.patterns = next.patterns;
       solid.pairs = next.pairs;
       solid.finishes = next.finishes;
@@ -194,6 +202,13 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
       return solid;
     }
     try {
+      if ("form" in step) {
+        const tool = formSolid(k, step.form);
+        const { history, change } = booleanResult(k, stock, tool.handle, step.operation, step.target, before);
+        const next = evolveFaces(k, history, stock, tool.handle, roles, tool.roles, step.target, `form:${step.target}:`);
+        return finish({ ...upstream, handle: history.result, value: change.after, roles: next,
+          forms: [...upstream.forms ?? [], change] });
+      }
       if ("openings" in step) return finish({ ...upstream, ...shellSolid(k, upstream, step) });
       if ("hole" in step) {
         const drill = locateDrill(k, upstream, step), tool = cutter(k, stock, drill);
@@ -291,6 +306,11 @@ function replay(k: OcctKernel, chain: Chain, settings?: TessellateOptions, timin
     if (index === roots.length) return evaluate(0);
     const { id, base } = roots[index];
     if (states.has(id)) throw Error(`Duplicate input ${id}.`);
+    if (base.kind === "Sweep" || base.kind === "Loft") {
+      const tool = formSolid(k,base);
+      states.set(id,{ ...tool, value:volume(k,tool.handle), changes:[], pairs:[] });
+      return buildRoot(index+1);
+    }
     if (base.kind === "Revolution") return turn(k, base, (handle, area, roles) => {
       states.set(id, { handle, value: volume(k, handle), area, roles, changes: [], pairs: [] });
       return buildRoot(index + 1);
@@ -314,6 +334,15 @@ export function adapter(k: OcctKernel, settings?: TessellateOptions, timing?: Ti
   return {
     build(input) {
       if (input.kind === "Chain") return replay(k, input, settings, timing);
+      if (input.kind === "Sweep" || input.kind === "Loft") {
+        const mark = k.checkpoint();
+        try {
+          const { handle, roles } = formSolid(k,input);
+          const solid = readSolid(k,handle,undefined,undefined,settings,timing);
+          for (const f of solid.topology.face) f.role = roles.get(f.id);
+          return solid;
+        } finally { k.releaseSince(mark); }
+      }
       if (input.kind === "Revolution")
         return turn(k, input, (handle, area, roles) => {
           const solid = readSolid(k, handle, area, undefined, settings, timing);
