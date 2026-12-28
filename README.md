@@ -1,6 +1,6 @@
 # Lu Ban Design Studio
 
-Phase 2.6C: single-user parametric CAD with associative planar sketches, named expressions, extrusion, revolution, Shell, advanced Hole, Mirror, Linear Pattern, Circular Pattern, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
+Phase 2.6D: single-user parametric CAD with associative planar sketches and offsets, named expressions, extrusion, revolution, Sweep, Loft, Shell, advanced Hole, Mirror, Linear Pattern, Circular Pattern, editable body Booleans, selective Fillet and Chamfer, and topology inspection. Documents are local to your browser unless you download them.
 
 ## Run locally
 
@@ -82,6 +82,18 @@ Face sketches suggest their support as target. Origin sketches with several bodi
 
 The feature uses the two recorded input states. Editing those states or their placements regenerates the result. Later features on the tool do not change the earlier input. Use **Inputs** to see the actual operands, which may differ from the latest bodies. Apply validates descendants too. If an edit loses a supporting face, correct it or cancel. A valid result must be one solid. Union must add material, Subtract must remove some but not all, and Intersect must retain positive volume. Face-only contact can join but cannot cut or intersect. Containment and identical solids are valid intersections.
 
+## Sweep and Loft
+
+**Sweep a pipe or rod.** Draw a circle of radius 5 mm centered at the XY origin. In a separate XZ sketch draw a 100 mm line at 90° from the origin. Finish the open sketch, choose **Sweep**, select the profile and path, and check the blue path overlay. The expected volume is 7,853.982 mm³. A concentric inner circle makes a pipe. Paths can contain lines and three-point arcs joined end to end with matching tangents. Construction geometry is ignored.
+
+- **Normal to path** places the sketch origin at the chosen path start, keeping local profile offsets. **As sketched** requires the profile centroid at that endpoint and the plane perpendicular to the tangent. Reversing the path may therefore require repositioning the sketch.
+- **Loft a transition.** Create two closed XY sketches. In the second, choose **Select**, clear the selection and enter **Plane offset** in sketch properties. Press Enter before drawing. Positive offsets follow +Z on XY, −Y on XZ and +X on YZ. Link a named length under **Parameters** after finishing. No temporary body is needed.
+- Choose **Loft**, check the colored sections and use **Add section**, the order arrows or **Reverse order**. Ruled joins neighboring sections linearly. Smooth can interpolate three or more parallel sections of the same type. Use convex polygons with matching vertex counts or circles. Use Automatic for the seam unless corresponding polygon corners need an explicit start. Invalid or twisting correspondences block Apply.
+
+Both tools support **New Body**, **Join** and **Cut**. Choose the target before applying. Use **Body history** to edit a feature or its sketches. Join and Cut can switch on the same target. New Body ownership is fixed. Cancel discards the preview. A failed regeneration keeps the accepted model and autosave intact.
+
+Run `node --import tsx tests/forms.bench.ts --export` once to write `LuBan-Pipe-Elbow-V1.luban` and `LuBan-Transition-Duct-V1.luban` under `Archive/phase26d/`. The duct uses a second, subtractive loft. The 2 mm dimension is an end-section inset, not constant wall thickness. Omit `--export` for repeat timings. The compatibility pass needs the earlier local examples. Run `node --import tsx tests/forms.browser.ts 3000` with both examples and the server available for desktop and tablet workflows.
+
 ## Shell and advanced holes
 
 Choose **Shell** or **Hole**, select a target and click a planar face in the source view or use the face list. The second view shows the result including dependent operations. Apply commits one revision. Cancel discards the draft. Reopen the operation in **Body history** to edit its inputs. Select a compatible named parameter under a field to link it, or unlink to keep the evaluated value.
@@ -137,7 +149,7 @@ The [parametric enclosure V2 examination](docs/phase-2.5f-enclosure-validation.m
 
 One document autosaves after accepted edits in this browser, profile and origin, including the port. Use one tab on a trusted device. There is no account isolation, encryption layer, cross-tab locking or cloud recovery. **Download** a native `.luban` backup before switching projects, sites or browsers. Open or drop the file to restore it. The editor validates all revisions, checks historical dependencies and modified bodies, and regenerates the requested scene.
 
-`luban/13` stores Shell openings and Hole profiles, named parameters, CAD links, editable recipes, pattern sources and slots, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/12` migrate without inferred bindings, patterns or machining operations. Earlier browser slots remain intact. **Older releases cannot open v13 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v13 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
+`luban/14` stores sweep paths, ordered loft sections, sketch offsets, Shell openings and Hole profiles, named parameters, CAD links, editable recipes, pattern sources and slots, revolution axes, ordered feature inputs, tool retention, extents, semantic face supports and edge sets, sketches, constraints, dimensions, label positions, output IDs, placement, appearance and up to 32 snapshots. `luban/1` through `luban/13` migrate without inferred bindings or operations. Earlier browser slots remain intact. **Older releases cannot open v14 files.** Keep an original download when switching versions. Use **Recover original** for rejected local data. If storage is full or another tab changed the save, download your current work before reloading. Rejected v14 bytes must be copied to `luban:recovery:<uuid>` before replacing the damaged slot.
 
 Limits: 80 bodies, 32 sketches including archives, 500 entities and 2,000 relationships per sketch, 80 draft states, 6 MB per native file including history. Browser quotas can be lower. Primitive sizes: 0.1 to 10,000 mm. Positions and sketch point coordinates: ±50,000 mm. Display units do not change stored millimetres. Volume is per solid, not an interference-corrected assembly volume.
 
