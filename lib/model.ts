@@ -3,7 +3,7 @@ import { canRetarget, featureSchema, sketchInput, sourceFeatures, sourceId, sour
   featureId, type Combine, type ExtrudeFeature, type Finish, type Modification, type RevolveFeature, type Turn } from "./features";
 import { provenanceProblem } from "./references";
 import { datums, patternInputs } from "./patterns";
-import { latestState, type Pattern } from "./features";
+import { latestState, type Machining, type Pattern } from "./features";
 import { syncInstances } from "./pattern-model";
 import { identifier, originSketch, sketchSchema, unconstrainedSketch, type Sketch } from "./sketch";
 import { checkSolution } from "./equations";
@@ -86,6 +86,10 @@ export const projectSchema = legacyProject.extend({
   try {
     validateFeatures(project);
     validateBindings(project);
+    for (const f of project.features) if ("faces" in f) for (const ref of f.faces) {
+      const problem = provenanceProblem(ref, project);
+      if (problem) throw Error(`${f.name}: ${problem} face provenance. Reselect the face.`);
+    }
     for (const f of project.features) if (f.kind === "pattern") for (const ref of datums(f.spec)) {
       const problem = provenanceProblem(ref, project);
       if (problem) throw Error(`${f.name}: ${problem} datum provenance. Reselect the reference.`);
@@ -283,6 +287,15 @@ export function putRevolve(project: Project, feature: RevolveFeature | Turn, bod
     features: old ? project.features.map(f => f === old ? feature : f) : [...project.features, feature],
     sketches: old ? project.sketches : project.sketches.map(s => s.id === sourceId(feature) ? { ...s, visible: false } : s),
   });
+}
+export function putMachining(project: Project, feature: Machining, links?: readonly Binding[]): Project {
+  const id = featureId(feature), old = project.features.find(f => featureId(f) === id);
+  if (old && (!("faces" in old) || old.body !== feature.body || old.inputs[0] !== feature.inputs[0]))
+    throw Error("Keep the original target and predecessor when editing.");
+  const features = old ? project.features.map(f => f === old ? feature : f) : [...project.features, feature];
+  if (links?.some(b => !b.target.startsWith(`${id}:`))) throw Error("Unexpected dimension link.");
+  const bindings = links ? [...project.bindings.filter(b => !b.target.startsWith(`${id}:`)), ...links] : project.bindings;
+  return projectSchema.parse(resolveBindings({ ...project, features }, {}, bindings));
 }
 export function putFinish(project: Project, feature: Finish): Project {
   const old = project.features.find(f => f.kind === "finish" && f.target === feature.target);

@@ -2,13 +2,13 @@ import { z } from "zod";
 import { identifier, planes, type Sketch } from "./sketch";
 import { extrusionSchema, throughSchema } from "./extrusion";
 import { resolveAxis, revolveSchema } from "./revolve";
-import { checkEdges, edgeLimit, edgeSchema } from "./reference-schema";
+import { checkEdges, edgeLimit, edgeSchema, edgeState, planarSchema } from "./reference-schema";
 import { datums, instanceId, instanceLimit, patternInputs, patternSchema, slots } from "./patterns";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
-const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/);
-const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/);
+const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole):[a-zA-Z0-9_-]{1,64}$/);
+const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole):[a-zA-Z0-9_-]{1,64}$/);
 export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
 });
@@ -53,7 +53,12 @@ const pattern = z.strictObject({ kind: z.literal("pattern"), name: step.shape.na
 const copies = pattern.extend({ operation: z.literal("copies"), seed: identifier });
 const replay = pattern.extend({ operation: z.enum(["join", "cut"]), body: identifier, generator: bodyState.optional() });
 export type Pattern = z.infer<typeof copies> | z.infer<typeof replay>;
-export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay]);
+const machining = z.strictObject({ target: identifier, body: identifier, inputs: z.tuple([bodyState]), name: step.shape.name });
+const shell = machining.extend({ kind: z.literal("shell"), operation: z.literal("shell"),
+  faces: z.array(planarSchema).min(1).max(32), direction: z.enum(["inward", "outward"]),
+  sizes: z.strictObject({ thickness: z.number().min(0.001, "Enter a positive wall thickness.").max(10000) }) });
+export type Machining = z.infer<typeof shell>;
+export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay, shell]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
 export const sourceId = (feature: ProfileFeature) => feature.inputs[0].slice("sketch:".length);
@@ -62,7 +67,7 @@ export const ownerOf = (features: Feature[], output: string) =>
 export const modifications = (features: Feature[], body: string) =>
   features.filter((f): f is Modification => f.kind === "modify" && f.body === body);
 export const bodySteps = (features: Feature[], body?: string) =>
-  features.filter((f): f is Modification | Combine | Finish | Turn | z.infer<typeof replay> =>
+  features.filter((f): f is Modification | Combine | Finish | Turn | Machining | z.infer<typeof replay> =>
     "body" in f && (body === undefined || f.body === body));
 export const consumed = (features: Feature[], body: string) =>
   features.some(f => f.kind === "combine" && f.tool === body && !f.keepTool);
@@ -167,6 +172,12 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
       if (previous !== latestState(prior, f.body) || !prior.some(p => featureId(p) === previous))
         throw Error(`${f.name}: wrong predecessor or inconsistent body history.`);
       if (f.kind === "finish") checkEdges(f.edges, f.body, previous);
+      if ("faces" in f) {
+        if (f.faces.some(ref => ref.body !== f.body || edgeState(ref) !== previous))
+          throw Error(`${f.name}: reselect faces on the immediate predecessor.`);
+        if (new Set(f.faces.map(r => r.roles[0])).size !== f.faces.length)
+          throw Error(`${f.name}: select each face only once.`);
+      }
       if (f.kind === "combine") {
         if (f.body === f.tool) throw Error(`${f.name}: cannot combine a body with itself.`);
         const tool = project.parts.find(p => p.id === f.tool);
@@ -203,7 +214,7 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   if (outputsById.size) throw Error("Unexpected pattern instance.");
   if (ordered.length !== required.size + outputs.size + steps.length + parents.length) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {
-    if (f.kind === "combine" || f.kind === "finish" || f.kind === "pattern") continue;
+    if (f.kind === "combine" || f.kind === "finish" || f.kind === "pattern" || "faces" in f) continue;
     if ("profile" in f) {
       const body = "output" in f ? outputs.get(f.output) : project.parts.find(p => p.id === f.body);
       if (!body) throw Error(`Missing or multiply owned extrusion body: ${"output" in f ? f.output : f.body}.`);

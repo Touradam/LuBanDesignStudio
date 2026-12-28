@@ -10,16 +10,17 @@ export const originalRole = (name: string) => name.replace(/^tool:[^:]+:[^:]+:/,
 const bevel = /^bevel:[a-zA-Z0-9_-]{1,64}:([XYZ][+-]:[XYZ][+-]|(start|end):(outer|inner):line:[a-zA-Z0-9_-]{1,64})$/;
 // Keep the data contract independent of the feature graph that consumes it.
 export const referenceSchema = z.strictObject({
-  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish|turn|pattern):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
+  version: z.literal(1), body: identifier, state: z.string().regex(/^((combine|finish|turn|pattern|shell|hole):)?[a-zA-Z0-9_-]{1,64}$/).optional(),
   tools: z.array(z.strictObject({ feature: identifier, body: identifier, producer,
     operation: z.enum(["union", "subtract", "intersect"]),
-    input: z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
+    input: z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole):[a-zA-Z0-9_-]{1,64}$/) })).min(1).max(16).optional(),
   generators: z.array(z.strictObject({ feature: identifier, sketch: identifier,
     operation: z.enum(["join", "cut"]), profile: z.string().min(1).max(36000),
     revolved: z.literal(true).optional() })).min(1).max(16).optional(),
   producer,
   kind: z.enum(["face", "edge", "vertex"]), type: z.string().min(1).max(64),
   roles: z.array(z.union([z.string().regex(bevel),
+    z.string().regex(/^(wall|rim):[a-zA-Z0-9_-]{1,64}:(start|end|[XYZ][+-]|bore|barrel|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/),
     z.string().regex(/^repeat:[a-zA-Z0-9_-]{1,48}:\d{1,2}(_\d{1,2})?:(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/),
     z.string().regex(/^(tool:[a-zA-Z0-9_-]{1,64}:[a-zA-Z0-9_-]{1,64}:)?(op:[a-zA-Z0-9_-]{1,64}:)?(start|end|[XYZ][+-]|bore|barrel|sphere|(outer|inner):(line|arc|circle):[a-zA-Z0-9_-]{1,64})$/)
   ])).min(1).max(16),
@@ -27,6 +28,11 @@ export const referenceSchema = z.strictObject({
 export type Reference = z.infer<typeof referenceSchema>;
 
 const role = referenceSchema.shape.roles.element;
+export const planarSchema = referenceSchema.extend({
+  kind: z.literal("face"), type: z.literal("plane"), roles: z.tuple([role]),
+});
+export type PlanarRef = z.infer<typeof planarSchema>;
+export const supportRole = (name: string) => originalRole(name).replace(/^(wall|rim):[^:]+:/, "");
 export const edgeSchema = referenceSchema.extend({
   kind: z.literal("edge"), type: z.enum(["line", "closed:circle"]), roles: z.tuple([role, role]),
 }).refine(r => r.roles[0] < r.roles[1], "Expected two distinct, ordered face roles.");
@@ -54,13 +60,12 @@ export const supportSchema = z.strictObject({
   kind: z.literal("face"),
   convention: z.literal("projected-origin-v1"),
   sense: z.union([z.literal(1), z.literal(-1)]),
-  reference: referenceSchema.extend({
-    kind: z.literal("face"), type: z.literal("plane"), roles: z.tuple([referenceSchema.shape.roles.element]),
-  }),
+  reference: planarSchema,
 }).refine(({ reference: { producer, roles: [name], generators, state, tools } }) => {
-  const role = originalRole(name);
-  if (role !== name ? !state || tools?.length !== 1 || !name.startsWith(`tool:${tools[0].feature}:${tools[0].body}:`) : !!tools)
+  const role = supportRole(name);
+  if (originalRole(name) !== name ? !state || tools?.length !== 1 || !name.startsWith(`tool:${tools[0].feature}:${tools[0].body}:`) : !!tools)
     return false;
+  if (/^(wall|rim):/.test(name) && !state) return false;
   const from = tools?.[0].producer ?? producer;
   if (generators?.some(g => g.revolved)) return false;
   if (bevel.test(role)) return !!state && !generators &&

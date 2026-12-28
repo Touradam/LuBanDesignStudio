@@ -8,7 +8,7 @@ import { edgeKey } from "./reference-schema";
 import type { Region } from "./regions";
 import { bodyFrame, checkedFrame, placedFrame, relativePlacement } from "./placement";
 import { resolveReference, type Reference } from "./references";
-import { originalRole, supportSchema, type FaceSupport } from "./reference-schema";
+import { originalRole, supportRole, supportSchema, type FaceSupport } from "./reference-schema";
 import { frames, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
 
@@ -101,7 +101,7 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   if (match.status !== "resolved") throw Error(`Supporting face ${match.status}. It may have split or disappeared. Restore its original profile and face type.`);
   const face = match.element;
   if (face.kind !== "face" || face.type !== "plane" || !face.normal || !(face.area > 0)) throw Error(unsupported);
-  const role = originalRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
+  const role = supportRole(ref.roles[0]).replace(/^op:[^:]+:/, "");
   const bevel = role.startsWith("bevel:") ? role.split(":").slice(2) : undefined;
   const n = new Vector3(...face.normal);
   let datum = frames.XY, u = new Vector3(1, 0, 0);
@@ -145,7 +145,8 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
       axis = direction(role);
       u = new Vector3(...(role[0] === "X" ? datum.v : datum.u));
     }
-    if (axis.dot(n) * (tool?.operation === "subtract" ? -1 : 1) < 0) throw Error("Inconsistent box orientation.");
+    if (axis.dot(n) * (tool?.operation === "subtract" || ref.roles[0].startsWith("wall:") ? -1 : 1) < 0)
+      throw Error("Inconsistent box orientation.");
   }
   if (axis.clone().cross(n).length() > 1e-10) throw Error("Invalid supporting face orientation.");
   support.sense = axis.dot(n) < 0 ? -1 : 1;

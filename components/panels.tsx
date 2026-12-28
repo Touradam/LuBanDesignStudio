@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { bodyParameters, current, dimensions, finishes, type Material, type Part, type Shape, type Vector } from "../lib/model";
 import { linkedName } from "../lib/bindings";
-import type { Pattern } from "../lib/features";
+import type { Machining, Pattern } from "../lib/features";
 import { slots } from "../lib/patterns";
 import type { Editor } from "./use-editor";
 import { Button } from "./ui/button";
@@ -70,8 +70,9 @@ function PartGroup({ editor: e, group, parts }: { editor: Editor; group: string;
 }
 
 type FeatureActions = { editSketch: (s?: Sketch) => void; start: (s?: Sketch, f?: ProfileFeature | "revolve") => void;
+  machine?: (f: Machining) => void;
   combine: (f?: Combine) => void; finish: OpenFinish; pattern?: (f: Pattern) => void };
-export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern }: FeatureActions & { editor: Editor; close: () => void }) {
+export function Explorer({ editor: e, close, editSketch, start, combine, finish, pattern, machine }: FeatureActions & { editor: Editor; close: () => void }) {
   const [expanded, expand] = useState(true);
   const groups = [...new Set(e.project.parts.map(p => p.group))];
   const visible = e.project.parts.filter(p =>
@@ -124,6 +125,11 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
                 </button>
               </div>;
               if (!("body" in f)) return null;
+              if ("faces" in f) return <div className="sketch-row ml-4" key={featureId(f)}>
+                <button aria-label={`Edit ${f.kind} ${f.name}`} onClick={() => machine?.(f)}>
+                  <Settings2 size={15} /><span>{f.name}<small>{f.kind} · {f.faces.length} face(s)</small></span>
+                </button>
+              </div>;
               if (f.kind === "finish") {
                 const { Icon, title } = finishModes[f.operation];
                 return <div className="sketch-row ml-4" key={featureId(f)}>
@@ -158,7 +164,7 @@ export function Explorer({ editor: e, close, editSketch, start, combine, finish,
         <ol>
           {orderFeatures(e.project.features).map(f => {
             const name = f.kind === "plane" ? `${f.target} plane`
-              : f.kind === "pattern" ? `${f.spec.kind} · ${f.name}`
+              : "faces" in f ? `${f.kind} · ${f.name}` : f.kind === "pattern" ? `${f.spec.kind} · ${f.name}`
               : f.kind === "combine" ? `${operations[f.operation]} · ${f.name}`
               : f.kind === "modify" || f.kind === "finish" || f.kind === "turn" ? `${f.operation} · ${f.name}`
               : "output" in f ? `${f.kind === "revolve" ? "Revolve" : "Extrude"} · ${e.project.parts.find(p => p.id === f.output)?.name}`
@@ -221,7 +227,7 @@ function Placement({ editor: e, part, field }: { editor: Editor; part: Part; fie
   </div>;
 }
 
-function Properties({ editor: e, part: p, start, editSketch, combine, finish, pattern }: FeatureActions & { editor: Editor; part: Part }) {
+function Properties({ editor: e, part: p, start, editSketch, combine, finish, pattern, machine }: FeatureActions & { editor: Editor; part: Part }) {
   const Icon = icons[p.shape.kind];
   const volume = e.scene.get(p.id)?.volume;
   const solid = e.scene.get(p.id);
@@ -275,6 +281,14 @@ function Properties({ editor: e, part: p, start, editSketch, combine, finish, pa
         <Button variant="outline" onClick={() => pattern?.(f)}>Edit {f.name}</Button>
       </div>)}
     {steps.map(f => {
+      if ("faces" in f) return <div key={featureId(f)} className="section feature-properties">
+        <h3><Settings2 />{f.name}<small>{f.kind}</small></h3>
+        {Object.entries(f.sizes).map(([key, v]) => typeof v === "number" && <div key={key}>
+          <p>{key}: {key === "angle" ? `${+(v*180/Math.PI).toPrecision(8)}°` : `${+(v/e.factor).toPrecision(8)} ${e.units}`}</p>
+          <ParameterLink name={linkedName(e.project, `${featureId(f)}:${key}`)} />
+        </div>)}
+        <Button variant="outline" size="sm" onClick={() => machine?.(f)}>Edit {f.name}</Button>
+      </div>;
       if (f.kind === "pattern") return <div key={featureId(f)} className="section feature-properties">
         <h3><Copy />{f.name}<small>{f.operation}</small></h3>
         <p>{slots(f.spec).length + 1} instances including seed</p>
@@ -395,7 +409,7 @@ function Commands({ editor: e, part }: { editor: Editor; part: Part }) {
   </div>;
 }
 
-export function Inspector({ editor: e, close, start, editSketch, onFace, combine, finish, pattern }: FeatureActions & {
+export function Inspector({ editor: e, close, start, editSketch, onFace, combine, finish, pattern, machine }: FeatureActions & {
   editor: Editor; close: () => void; onFace: () => void;
 }) {
   const [commands, toggle] = useState(false);
@@ -408,7 +422,7 @@ export function Inspector({ editor: e, close, start, editSketch, onFace, combine
     <div className="panel-scroll" key={`${e.part?.id}:${e.picks.at(-1)?.element.kind ?? "body"}`}>
       <Inspection editor={e} onFace={onFace} finish={finish} />
       {!e.part ? <div className="hint p-5">Select a body in the viewport or explorer to inspect and edit it.</div>
-        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} finish={finish} pattern={pattern} />}
+        : commands ? <Commands editor={e} part={e.part} /> : <Properties editor={e} part={e.part} start={start} editSketch={editSketch} combine={combine} finish={finish} pattern={pattern} machine={machine} />}
     </div>
   </>;
 }

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { OcctKernel } from "occt-wasm";
 import { adapter } from "../lib/kernel";
-import { box, cylinder } from "../lib/model";
+import { box, commit, commitParameters, current, cylinder, putMachining } from "../lib/model";
+import { captureReference } from "../lib/references";
+import { planarSchema } from "../lib/reference-schema";
+import { blank } from "../lib/sample";
+import { assembly, part, sketchOn } from "./combine.fixture";
+import { evaluator } from "./finish.fixture";
 import type { ShellStep } from "../lib/shell";
 
 let k: OcctKernel;
@@ -37,4 +42,26 @@ test("Shell C: analytic cylindrical offsets, failure recovery and cleanup", () =
   for (const openings of [[], ["Z-", "Z-"], ["missing"]]) assert.throws(() => shell(3, openings));
   near(shell(3).volume, 62556);
   assert.equal(k.shapeCount, 0);
+});
+
+test("Named thickness drives an attached floor sketch and preserves the accepted shell on failure", async () => {
+  const engine = evaluator(k);
+  const p = assembly(part("A", box(120,80,32)));
+  const t = (await engine.build(p)).get("A")!.topology;
+  const face = planarSchema.parse(captureReference(p, "A", t, t.face.find(f => f.role === "Z+")!));
+  const shell = putMachining(p, { kind: "shell", operation: "shell", target: "skin", name: "Shell", body: "A",
+    inputs: ["body:A"], direction: "inward", faces: [face], sizes: { thickness: 3 } });
+  const supported = await sketchOn(engine, shell, "A", "wall:skin:Z-", "mount");
+  const base = commitParameters(commit(blank(), "Skin", supported), "Link", { create: [
+    { id: "t", name: "Wall", dimension: "length", definition: { kind: "input", value: 3, unit: "mm" } },
+  ] }, [{ target: "shell:skin:thickness", parameter: "t" }]);
+  const resize = (value: number) => current(commitParameters(base, "Edit", {
+    edit: [{ id: "t", definition: { kind: "input", value, unit: "mm" } }],
+  }));
+  const scene = await engine.build(resize(4));
+  near(scene.get("A")!.volume, 81408);
+  near(scene.attachments.get("mount")!.body.origin[2], -12);
+  await assert.rejects(engine.build(resize(60)));
+  near((await engine.build(current(base))).get("A")!.volume, 62556);
+  engine.dispose();
 });

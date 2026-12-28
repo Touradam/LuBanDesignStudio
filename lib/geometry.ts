@@ -138,7 +138,7 @@ export class Geometry {
     for (const f of project.features) if (f.kind === "pattern")
       for (const ref of datums(f.spec)) required.add(edgeState(ref));
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
-    for (const tip of tips.values()) if (!history || /^(modify|combine|finish|revolve|turn):/.test(tip)) required.add(tip);
+    for (const tip of tips.values()) if (!history || /^(modify|combine|finish|revolve|turn|shell|hole):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
       if (f.kind === "sketch") {
@@ -174,7 +174,14 @@ export class Geometry {
       if (!p) throw Error(`Missing body for ${f.target}`);
       let recipe: Recipe;
       const name = "name" in f ? `${p.name} / ${f.name}` : p.name;
-      if (f.kind === "finish") {
+      if ("faces" in f) {
+        const input = f.inputs[0], prior = scene.programs.get(input);
+        if (!prior) throw Error(`${name}: missing machining predecessor.`);
+        const step = { input, target: f.target, operation: f.operation, direction: f.direction,
+          thickness: f.sizes.thickness, openings: f.faces.map(r => r.roles[0]) };
+        recipe = prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
+          : { kind: "Chain", root: input, base: prior, steps: [step] };
+      } else if (f.kind === "finish") {
         recipe = scene.finish(f);
       } else if (f.kind === "combine") {
         const tool = bodies.get(f.tool);
