@@ -85,10 +85,11 @@ export const unconstrainedSketch = z.strictObject({
 export const originSketch = unconstrainedSketch.extend({ constraints: constraintsSchema });
 export const sketchSchema = z.discriminatedUnion("plane", [
   originSketch.extend({ offset: coordinate.optional() }),
+  originSketch.extend({ plane: z.literal("Datum"), datum: identifier }),
   originSketch.extend({ plane: z.literal("UV"), support: supportSchema }),
 ]);
 export type Sketch = z.infer<typeof sketchSchema>;
 
-export function originBasis(s: Exclude<Sketch, { plane: "UV" }>): Basis {
+export function originBasis(s: Exclude<Sketch, { plane: "UV" | "Datum" }>): Basis {
   return s.offset ? { ...frames[s.plane], origin: world(s.plane, [0,0], s.offset) } : s.plane;
 }

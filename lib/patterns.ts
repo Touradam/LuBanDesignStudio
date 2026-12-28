@@ -1,18 +1,21 @@
 import { Matrix4, Vector3 } from "three";
 import { z } from "zod";
+import type { Resolved } from "./construction";
+import { identifier } from "./constraint-schema";
 import { edgeState, referenceSchema, type Reference } from "./reference-schema";
 import type { Instance } from "./repetition";
 import { rows } from "./placement";
 
 export const instanceLimit = 64;
 const count = z.int("Count must be a whole number.").min(2, "Include the seed and at least one copy.").max(instanceLimit);
-const axis = z.union([z.enum(["X", "Y", "Z"]), referenceSchema]);
+const construction = z.strictObject({ datum: identifier });
+const axis = z.union([z.enum(["X", "Y", "Z"]), referenceSchema, construction]);
 const linearDirection = z.strictObject({
   axis, count, spacing: z.number().min(0.001, "Spacing must be positive (at least 0.001 mm).").max(10000),
   reverse: z.boolean(),
 });
 const mirror = z.strictObject({
-  kind: z.literal("mirror"), plane: z.union([z.enum(["XY", "XZ", "YZ"]), referenceSchema]),
+  kind: z.literal("mirror"), plane: z.union([z.enum(["XY", "XZ", "YZ"]), referenceSchema, construction]),
   offset: z.number().min(-10000).max(10000).optional(),
 });
 const linear = linearDirection.extend({ kind: z.literal("linear"), second: linearDirection.optional() });
@@ -22,13 +25,17 @@ export const patternSchema = z.discriminatedUnion("kind", [mirror, linear, circu
   p => p.kind !== "linear" || p.count * (p.second?.count ?? 1) <= instanceLimit,
   `Use at most ${instanceLimit} instances including the seed.`);
 export type PatternSpec = z.infer<typeof patternSchema>;
-export function datums(spec: PatternSpec) {
+function references(spec: PatternSpec) {
   const values = spec.kind === "mirror" ? [spec.plane] :
     [spec.axis, spec.kind === "linear" ? spec.second?.axis : undefined];
-  return values.filter((v): v is Reference => typeof v === "object");
+  return values.filter(v => typeof v === "object");
+}
+export function datums(spec: PatternSpec): Reference[] {
+  return references(spec).filter((v): v is Reference => !("datum" in v));
 }
 export function patternInputs(input: string, spec: PatternSpec, generator?: string) {
-  return [...new Set([input, ...generator ? [generator] : [], ...datums(spec).map(edgeState)])];
+  const refs = references(spec).map(v => "datum" in v ? `datum:${v.datum}` : edgeState(v));
+  return [...new Set([input, ...generator ? [generator] : [], ...refs])];
 }
 export function slots(spec: PatternSpec) {
   if (spec.kind === "mirror") return ["1"];
@@ -48,7 +55,17 @@ function about(p: Vector3, linear: Matrix4) {
 
 // World-space construction followed by a change into the receiving body's frame.
 export function instances(spec: PatternSpec, source = new Matrix4(), output = source,
-  resolve: Resolve = () => { throw Error("Reselect the missing pattern reference."); }): Instance[] {
+  resolve: Resolve = () => { throw Error("Reselect the missing pattern reference."); },
+  datums?: ReadonlyMap<string, Resolved>): Instance[] {
+  function reference(ref: Reference | z.infer<typeof construction>, kind: "plane" | "line" | "axis"): Datum {
+    if (!("datum" in ref)) return resolve(ref, kind);
+    const datum = datums?.get(ref.datum);
+    if (kind === "plane" && datum?.kind === "plane")
+      return { point: new Vector3(...datum.frame.origin), direction: new Vector3(...datum.frame.normal) };
+    if (kind !== "plane" && datum?.kind === "axis")
+      return { point: new Vector3(...datum.point), direction: new Vector3(...datum.direction) };
+    throw Error(`Reselect the missing or invalid construction ${kind === "plane" ? "plane" : "axis"}.`);
+  }
   const inverse = output.clone().invert();
   const instance = (slot: string, transform: Matrix4) => ({
     slot, matrix: rows(inverse.clone().multiply(transform).multiply(source)),
@@ -57,7 +74,7 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
   if (!parsed.success) throw Error(parsed.error.issues[0].message);
   if (spec.kind === "circular") {
     const { point, direction } = typeof spec.axis === "string"
-      ? { point: new Vector3(), direction: new Vector3(...axes[spec.axis]) } : resolve(spec.axis, "axis");
+      ? { point: new Vector3(), direction: new Vector3(...axes[spec.axis]) } : reference(spec.axis, "axis");
     const pitch = spec.angle / (spec.angle === 2 * Math.PI ? spec.count : spec.count - 1);
     const u = direction.clone().normalize();
     return Array.from({ length: spec.count - 1 }, (_, i) => instance(`${i + 1}`,
@@ -65,7 +82,7 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
   }
   if (spec.kind === "linear") {
     const increment = (item: z.infer<typeof linearDirection>) => {
-      const u = typeof item.axis === "string" ? new Vector3(...axes[item.axis]) : resolve(item.axis, "line").direction.clone();
+      const u = typeof item.axis === "string" ? new Vector3(...axes[item.axis]) : reference(item.axis, "line").direction.clone();
       return u.normalize().multiplyScalar(item.spacing * (item.reverse ? -1 : 1));
     };
     const u = increment(spec), v = spec.second ? increment(spec.second) : new Vector3();
@@ -80,7 +97,7 @@ export function instances(spec: PatternSpec, source = new Matrix4(), output = so
     return list;
   }
   const { point, direction } = typeof spec.plane === "string"
-    ? { point: new Vector3(), direction: new Vector3(...axes[normal[spec.plane]]) } : resolve(spec.plane, "plane");
+    ? { point: new Vector3(), direction: new Vector3(...axes[normal[spec.plane]]) } : reference(spec.plane, "plane");
   const unit = direction.clone().normalize();
   const { x, y, z } = unit;
   const reflection = new Matrix4().set(

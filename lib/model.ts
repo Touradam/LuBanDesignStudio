@@ -10,6 +10,7 @@ import { checkSolution } from "./equations";
 import { parameterSchema } from "./parameters/graph";
 import type { Changes } from "./parameters/edit";
 import { bindingsSchema, resolveBindings, validateBindings, type Binding } from "./bindings";
+import { datumInputs, datumReference, datumType, type Construction } from "./construction";
 
 export const finishes = {
   Aluminum: "#c4cad1",
@@ -86,6 +87,10 @@ export const projectSchema = legacyProject.extend({
   try {
     validateFeatures(project);
     validateBindings(project);
+    for (const f of project.features) if (f.kind==="datum") {
+      const ref = datumReference(f.spec);
+      if (ref && provenanceProblem(ref,project)) throw Error(`${f.name}: incompatible construction support. Reselect the reference.`);
+    }
     for (const f of project.features) if ("faces" in f) for (const ref of f.faces) {
       const problem = provenanceProblem(ref, project);
       if (problem) throw Error(`${f.name}: ${problem} face provenance. Reselect the face.`);
@@ -113,7 +118,7 @@ const legacySchema = z.strictObject({
 const revision = z.strictObject({ label: name, project: projectSchema });
 function history<T extends z.ZodType>(snapshot: T) {
   return z.strictObject({
-    format: z.literal("luban/14"), projectId: id,
+    format: z.literal("luban/15"), projectId: id,
     revisions: z.array(snapshot).min(1).max(historyLimit),
     index: z.int().nonnegative(),
   }).refine(doc => doc.index < doc.revisions.length, "Invalid revision.");
@@ -134,7 +139,8 @@ export const bindingKey = "luban:document:10";
 export const revolveKey = "luban:document:11";
 export const patternKey = "luban:document:12";
 export const machiningKey = "luban:document:13";
-export const storageKey = "luban:document:14";
+export const formKey = "luban:document:14";
+export const storageKey = "luban:document:15";
 const phaseTwo = z.strictObject({
   format: z.literal("luban/2"), projectId: id, index: z.int().nonnegative(),
   revisions: z.array(z.strictObject({ label: name, project: legacyProject.extend({
@@ -167,8 +173,11 @@ const oldDocument = unboundHistory(false);
 const parameterDocument = unboundHistory(true);
 export function migrate(input: unknown): Document {
   const version = input && typeof input === "object" && "format" in input ? input.format : undefined;
-  const doc = version === "luban/11" || version === "luban/12" || version === "luban/13"
-    ? documentSchema.parse({ ...input as object, format: "luban/14" }) : migrateLegacy(input);
+  const doc = version === "luban/11" || version === "luban/12" || version === "luban/13" || version === "luban/14"
+    ? documentSchema.parse({ ...input as object, format: "luban/15" }) : migrateLegacy(input);
+  if (doc.revisions.some(r=>r.project.features.some(f=>f.kind==="datum")))
+    throw Error("Construction geometry requires luban/15.");
+  if (version==="luban/14") return doc;
   if (doc.revisions.some(({project:p}) => p.features.some(f => f.kind === "form") ||
     p.sketches.some(s => "offset" in s) || p.bindings.some(b => b.target.startsWith("offset:"))))
     throw Error("Sweep, Loft and plane offsets require luban/14.");
@@ -185,13 +194,13 @@ export function migrate(input: unknown): Document {
 }
 function migrateLegacy(input: unknown): Document {
   if (input && typeof input === "object" && "format" in input && input.format === "luban/10")
-    return documentSchema.parse({ ...input, format: "luban/14" });
+    return documentSchema.parse({ ...input, format: "luban/15" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/9")
-    return parameterDocument.parse({ ...input, format: "luban/14" });
+    return parameterDocument.parse({ ...input, format: "luban/15" });
   if (input && typeof input === "object" && "format" in input &&
     (input.format === "luban/4" || input.format === "luban/5" || input.format === "luban/6" ||
       input.format === "luban/7" || input.format === "luban/8")) {
-    const doc = oldDocument.parse({ ...input, format: "luban/14" });
+    const doc = oldDocument.parse({ ...input, format: "luban/15" });
     if (input.format === "luban/8") return doc;
     if (doc.revisions.some(({ project }) => project.features.some(f => f.kind === "finish") ||
       project.sketches.some(s => s.plane === "UV" && s.support.reference.roles[0].startsWith("bevel:"))))
@@ -207,10 +216,10 @@ function migrateLegacy(input: unknown): Document {
     return doc;
   }
   if (input && typeof input === "object" && "format" in input && input.format === "luban/3")
-    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/14" });
+    return oldDocument.parse({ ...phaseThree.parse(input), format: "luban/15" });
   if (input && typeof input === "object" && "format" in input && input.format === "luban/2") {
     const old = phaseTwo.parse(input);
-    return oldDocument.parse({ ...old, format: "luban/14",
+    return oldDocument.parse({ ...old, format: "luban/15",
       revisions: old.revisions.map(({ label, project }) => ({ label, project: {
         ...project, sketches: project.sketches.map(s => ({ ...s, constraints: [] })),
       } })),
@@ -218,7 +227,7 @@ function migrateLegacy(input: unknown): Document {
   }
   const old = legacySchema.parse(input);
   return oldDocument.parse({
-    format: "luban/14", projectId: crypto.randomUUID(), index: old.index,
+    format: "luban/15", projectId: crypto.randomUUID(), index: old.index,
     revisions: old.revisions.map(({ label, project }) => ({
       label, project: { ...project, sketches: [], features: sourceFeatures({ ...project, sketches: [] }) },
     })),
@@ -227,8 +236,8 @@ function migrateLegacy(input: unknown): Document {
 export function decode(text: string): Document {
   if (new TextEncoder().encode(text).length > maxBytes) throw Error("Project exceeds 6 MB.");
   const data = JSON.parse(text);
-  if (typeof data?.format === "string" && /^luban\/([1-9]|1[0-3])$/.test(data.format)) return migrate(data);
-  if (data?.format !== "luban/14") throw Error("Unsupported project version. Open a luban/1 through luban/14 document.");
+  if (typeof data?.format === "string" && /^luban\/([1-9]|1[0-4])$/.test(data.format)) return migrate(data);
+  if (data?.format !== "luban/15") throw Error("Unsupported project version. Open a luban/1 through luban/15 document.");
   return documentSchema.parse(data);
 }
 export function encode(doc: Document) {
@@ -291,6 +300,16 @@ export function putForm(project: Project, feature: Form, output?: Part): Project
   const sketches = project.sketches.map(s => !old && inputs.includes(`sketch:${s.id}`) ? { ...s,visible:false } : s);
   return projectSchema.parse({ ...project, features, parts, sketches });
 }
+export function putDatum(project:Project,feature:Construction,links?:readonly Binding[]):Project {
+  const id = featureId(feature), features = project.features.slice();
+  const i = features.findIndex(f=>featureId(f)===id), old = features[i];
+  if (old && (old.kind!=="datum" || datumType(old.spec)!==datumType(feature.spec)))
+    throw Error("An edit must preserve the construction reference type.");
+  features[i<0 ? features.length : i] = {...feature,inputs:datumInputs(feature.spec)};
+  if (links?.some(b=>!b.target.startsWith(`${id}:`))) throw Error("Unexpected construction link.");
+  const bindings = links ? [...project.bindings.filter(b=>!b.target.startsWith(`${id}:`)),...links] : project.bindings;
+  return projectSchema.parse(resolveBindings({...project,features},{},bindings));
+}
 export function putPattern(project: Project, feature: Pattern, links?: readonly Binding[]): Project {
   const id = featureId(feature), index = project.features.findIndex(f => featureId(f) === id);
   const prior = index < 0 ? project.features : project.features.slice(0, index);
@@ -303,6 +322,10 @@ export function putPattern(project: Project, feature: Pattern, links?: readonly 
 }
 export function putRevolve(project: Project, feature: RevolveFeature | Turn, body: Part | undefined, parameter?: string): Project {
   const target = featureId(feature);
+  const axis = feature.parameters.axis;
+  const extra = typeof axis==="object" && "datum" in axis ? [`datum:${axis.datum}`] : [];
+  feature = feature.kind==="turn" ? {...feature,inputs:[feature.inputs[0],feature.inputs[1],...extra]} :
+    {...feature,inputs:[feature.inputs[0],...extra]};
   const old = project.features.find(f => featureId(f) === target);
   if (feature.kind === "revolve") {
     if (body?.shape.kind !== "Revolution" || body.id !== feature.output ||

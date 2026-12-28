@@ -1,9 +1,11 @@
 import { z } from "zod";
-import { arc, cross, distance, identifier, positive, subtract, tau, type Basis, type Sketch, type XY } from "./sketch";
+import type { Resolved } from "./construction";
+import { arc, cross, distance, frameOf, identifier, local, originBasis, positive, subtract, tau,
+  type Basis, type Sketch, type XY } from "./sketch";
 import type { Region } from "./regions";
 
 export const revolveSchema = z.strictObject({
-  axis: z.union([z.enum(["horizontal", "vertical"]), z.strictObject({ line: identifier })]),
+  axis: z.union([z.enum(["horizontal", "vertical"]), z.strictObject({ line: identifier }), z.strictObject({ datum: identifier })]),
   angle: z.number().positive().max(tau),
   direction: z.enum(["forward", "reverse", "symmetric"]),
 });
@@ -13,17 +15,37 @@ export type Revolution = {
   axis: [XY, XY]; angle: number; direction: Revolve["direction"];
 };
 
-export function resolveAxis(source: Sketch, axis: Revolve["axis"]): [XY, XY] {
+export function resolveAxis(source: Sketch, axis: Revolve["axis"], datums?: ReadonlyMap<string, Resolved>,
+  worldPlane?: Basis): [XY, XY] {
   if (axis === "horizontal") return [[0, 0], [1, 0]];
   if (axis === "vertical") return [[0, 0], [0, 1]];
+  if ("datum" in axis) {
+    const datum = datums?.get(axis.datum);
+    if (datum?.kind !== "axis") throw Error("Select a valid construction axis for the revolution.");
+    const support = source.plane === "Datum" ? datums?.get(source.datum) : undefined;
+    const basis = worldPlane ?? (source.plane === "Datum" || source.plane === "UV"
+      ? support?.kind === "plane" ? support.frame : undefined
+      : originBasis(source));
+    if (!basis) throw Error("Resolve the sketch plane before using a construction axis.");
+    // The tool plane can be body-local for Join/Cut. Project the world axis
+    // into the source sketch once, then reuse the same UV coordinates there.
+    const [x, y, offset] = local(basis, datum.point);
+    const [u, v, normal] = local({ ...frameOf(basis), origin: [0, 0, 0] }, datum.direction);
+    const length = Math.hypot(u, v);
+    if (!(Math.abs(offset) <= 1e-7 && length > 0 && Number.isFinite(length) && Math.abs(normal) <= length * 1e-10))
+      throw Error("The construction axis must lie in the sketch plane.");
+    return [[x, y], [x + u / length, y + v / length]];
+  }
   const e = source.entities.find(e => e.id === axis.line);
   if (e?.kind !== "line" || distance(e.a, e.b) < 1e-6)
     throw Error("Missing or invalid axis. Select a straight line or construction centerline in the source sketch.");
   return [e.a, e.b];
 }
 
-export function revolution(plane: Basis, source: Sketch, region: Region, p: Revolve): Revolution {
-  return { kind: "Revolution", plane, region, axis: resolveAxis(source, p.axis), angle: p.angle, direction: p.direction };
+export function revolution(plane: Basis, source: Sketch, region: Region, p: Revolve,
+  datums?: ReadonlyMap<string, Resolved>, worldPlane: Basis = plane): Revolution {
+  return { kind: "Revolution", plane, region, axis: resolveAxis(source, p.axis, datums, worldPlane),
+    angle: p.angle, direction: p.direction };
 }
 
 // Linear support extrema are at endpoints or at the two circle tangencies.

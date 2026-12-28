@@ -3,7 +3,8 @@ import type { Recipe, Solid } from "./kernel";
 import { current, encode, message, type Document, type Project } from "./model";
 import { featureId, latestState, orderFeatures, sketchInput, sourceId } from "./features";
 import { resolveRegion, type Region } from "./regions";
-import type { Entity } from "./sketch";
+import { frameOf, type Entity } from "./sketch";
+import { datumReference, resolveDatum, type DatumSources } from "./construction";
 import { boundaryPaths, EvaluatedScene, resolveSupport, toolFrame } from "./support";
 import type { FormRecipe } from "./boolean";
 import { Matrix4, Vector3 } from "three";
@@ -121,7 +122,7 @@ export class Geometry {
         // A linked pad can itself be a terminal output. Check all outputs of
         // bound snapshots, including those beyond the undo cursor.
         await this.evaluate(revision.project, generation, !revision.project.bindings.length &&
-          !revision.project.features.some(f => f.kind === "pattern" || f.kind === "form"));
+          !revision.project.features.some(f => f.kind === "pattern" || f.kind === "form" || f.kind==="datum"));
         this.check(generation);
       } catch (err) { throw Error(`Revision ${index + 1}: ${message(err)}`); }
     }
@@ -138,10 +139,59 @@ export class Geometry {
     const required = new Set(project.sketches.filter(s => s.plane === "UV").map(sketchInput));
     for (const f of project.features) if (f.kind === "pattern")
       for (const ref of datums(f.spec)) required.add(edgeState(ref));
+    for (const f of project.features) if (f.kind==="datum") {
+      const ref = datumReference(f.spec);
+      if (ref) required.add(edgeState(ref));
+    }
+    const sources:DatumSources = {
+      path(id,edge) {
+        const s = sketches.get(id), entity = s?.entities.find(e=>e.id===edge);
+        if (!s || s.archived || !entity) throw Error("Missing sketch path segment.");
+        return {frame:frameOf(scene.basis(s)),entity};
+      },
+      face(ref) {
+        const parent = states.get(edgeState(ref));
+        if (!parent) throw Error("Missing planar support state.");
+        return resolveSupport(project,new Map([[ref.body,parent]]),ref,scene.attachments,undefined,scene.datums).world;
+      },
+      geometry(ref) {
+        const parent = states.get(edgeState(ref)), part = bodies.get(ref.body);
+        if (!parent || !part) throw Error("Missing construction support.");
+        const match = resolveReference(ref,project,new Map([[ref.body,parent]]));
+        if (match.status!=="resolved") throw Error(`Construction support is ${match.status}. Reselect it.`);
+        const e = match.element, matrix = placement(part);
+        if (e.kind==="face" && e.type==="cylinder" && e.axis) return {
+          point:new Vector3(...e.axis.point).applyMatrix4(matrix).toArray(),
+          direction:new Vector3(...e.axis.direction).transformDirection(matrix).toArray(),
+        };
+        if (e.kind==="edge" && e.type==="circle" && e.center)
+          return {point:new Vector3(...e.center).applyMatrix4(matrix).toArray()};
+        if (e.kind==="edge" && e.type==="line" && e.start && e.end) {
+          const a = new Vector3(...e.start), b = new Vector3(...e.end);
+          // Orient intersections by the ordered semantic faces, not OCCT's wire traversal.
+          const [first,second] = ref.roles.map(role=>e.faces.map(i=>parent.topology.face[i]).find(f=>f.role===role));
+          if (first?.type==="plane" && second?.type==="plane" && first.normal && second.normal &&
+            new Vector3(...first.normal).cross(new Vector3(...second.normal)).dot(b.clone().sub(a))<0) {
+            return {point:b.applyMatrix4(matrix).toArray(),end:a.applyMatrix4(matrix).toArray()};
+          }
+          return {point:a.applyMatrix4(matrix).toArray(),end:b.applyMatrix4(matrix).toArray()};
+        }
+        throw Error("Select a supported straight edge, circular edge or cylindrical face.");
+      },
+    };
     const tips = new Map(project.parts.map(p => [p.id, latestState(project.features, p.id)]));
     for (const tip of tips.values()) if (!history || /^(modify|combine|finish|revolve|turn|shell|hole):/.test(tip)) required.add(tip);
     const analyzed = new Map<string, Region[]>();
     for (const f of orderFeatures(project.features)) {
+      if (f.kind==="datum") {
+        try {
+          const ref = datumReference(f.spec);
+          if (ref && !states.has(edgeState(ref))) await this.flush(jobs,states,generation);
+          this.check(generation);
+          scene.datums.set(f.target,resolveDatum(f.spec,scene.datums,sources));
+        } catch (err) { throw Error(`${f.name}: ${message(err)}`); }
+        continue;
+      }
       if (f.kind === "sketch") {
         const s = sketches.get(f.target);
         if (s?.plane !== "UV") continue;
@@ -153,7 +203,7 @@ export class Geometry {
           this.check(generation);
           const parent = states.get(state);
           if (!parent) throw Error("Missing supporting body state.");
-          const attachment = resolveSupport(project, new Map([[ref.body, parent]]), ref, scene.attachments, s.support);
+          const attachment = resolveSupport(project, new Map([[ref.body, parent]]), ref, scene.attachments, s.support,scene.datums);
           attachment.paths = boundaryPaths(attachment, parent);
           scene.attachments.set(s.id, attachment);
         } catch (err) {
@@ -179,7 +229,7 @@ export class Geometry {
         try {
           const basis = (id: string) => {
             const s = sketches.get(id)!;
-            return "body" in f ? toolFrame(p,s,scene.attachments) : scene.basis(s);
+            return "body" in f ? toolFrame(p,s,scene.attachments,scene.datums) : scene.basis(s);
           };
           const section = async ({ sketch,profile }: { sketch:string; profile:string }) => {
             const items = analyzed.get(sketch) ?? await this.analyze(sketches.get(sketch)!.entities);
@@ -232,7 +282,7 @@ export class Geometry {
           analyzed.set(source.id, items);
           const region = resolveRegion(items, f.profile);
           recipe = "body" in f ? scene.extend(p, source, region, f)
-            : f.kind === "revolve" ? revolution(scene.basis(source), source, region, f.parameters)
+            : f.kind === "revolve" ? revolution(scene.basis(source), source, region, f.parameters,scene.datums,scene.basis(source))
             : { kind: "Prism", parameters: f.parameters, plane: scene.basis(source), region };
         } catch (err) { throw Error(`${name}: ${message(err)}`); }
       } else if (p.shape.kind === "Instance") {
@@ -314,7 +364,7 @@ function planPattern(project: Project, scene: EvaluatedScene, states: Map<string
     if (direction.length() < 1e-8) throw Error("Degenerate direction.");
     if (kind !== "plane" && direction.toArray().find(x => Math.abs(x) > 1e-9)! < 0) direction.negate();
     return { point: point.applyMatrix4(matrix), direction: direction.transformDirection(matrix) };
-  });
+  },scene.datums);
   const append = (key: string, step: RepeatStep) => scene.programs.set(key, prior.kind === "Chain" ?
     { ...prior, steps: [...prior.steps, step] } : { kind: "Chain", root: input, base: prior, steps: [step] });
   if (f.operation === "copies") for (const { slot } of list) {

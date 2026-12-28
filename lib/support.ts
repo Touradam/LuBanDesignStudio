@@ -11,15 +11,23 @@ import { resolveReference, type Reference } from "./references";
 import { originalRole, supportRole, supportSchema, type FaceSupport } from "./reference-schema";
 import { frames, frameOf, originBasis, local, projectPoint, vectorIn, type Basis, type Frame, type Sketch, type XY } from "./sketch";
 import type { Face } from "./topology";
+import type { Resolved } from "./construction";
 
 export type Attachment = { support: FaceSupport; face: Face; body: Frame; world: Frame; paths?: XY[][] };
-export function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, Attachment>) {
+function constructionPlane(id:string,datums?:ReadonlyMap<string,Resolved>) {
+  const resolved = datums?.get(id);
+  if (resolved?.kind!=="plane") throw Error("Missing construction plane. Restore its definition.");
+  return resolved.frame;
+}
+export function toolFrame(part: Part, sketch: Sketch, attachments: ReadonlyMap<string, Attachment>,datums?:ReadonlyMap<string,Resolved>) {
+  if (sketch.plane==="Datum") return bodyFrame(part,constructionPlane(sketch.datum,datums));
   if (sketch.plane !== "UV") return bodyFrame(part, frameOf(originBasis(sketch)));
   const attachment = attachments.get(sketch.id);
   if (!attachment) throw Error(`${sketch.name}: missing upstream sketch frame.`);
   return sketch.support.reference.body === part.id ? attachment.body : bodyFrame(part, attachment.world);
 }
 export class EvaluatedScene extends Map<string, Solid> {
+  readonly datums = new Map<string,Resolved>();
   readonly attachments = new Map<string, Attachment>();
   readonly programs = new Map<string, Recipe>();
   finish(f: Finish): Chain {
@@ -35,9 +43,9 @@ export class EvaluatedScene extends Map<string, Solid> {
     const prior = this.programs.get(f.inputs[1]);
     if (!prior || part.id !== f.body) throw Error(`${f.name}: missing upstream target.`);
     const { operation, parameters, target } = f;
-    const plane = toolFrame(part, source, this.attachments);
+    const plane = toolFrame(part, source, this.attachments,this.datums);
     const step = "axis" in parameters
-      ? { ...revolution(plane, source, region, parameters), operation, target, input: f.inputs[1] }
+      ? { ...revolution(plane, source, region, parameters,this.datums,this.basis(source)), operation, target, input: f.inputs[1] }
       : { operation, parameters, target, plane, region, input: f.inputs[1] };
     return prior.kind === "Chain" ? { ...prior, steps: [...prior.steps, step] }
       : { kind: "Chain", root: f.inputs[1], base: prior, steps: [step] };
@@ -64,6 +72,7 @@ export class EvaluatedScene extends Map<string, Solid> {
       steps: [...actions.values(), { target: f.target, tool: f.tool, inputs: f.inputs, operation: f.operation, matrix }] };
   }
   basis(sketch: Sketch): Basis {
+    if (sketch.plane==="Datum") return constructionPlane(sketch.datum,this.datums);
     if (sketch.plane !== "UV") return originBasis(sketch);
     const resolved = this.attachments.get(sketch.id);
     if (!resolved) throw Error(`${sketch.name}: unresolved supporting face.`);
@@ -71,6 +80,10 @@ export class EvaluatedScene extends Map<string, Solid> {
   }
 }
 export function supportLabel(project: Project, sketch: Sketch) {
+  if (sketch.plane==="Datum") {
+    const plane = project.features.find(f=>f.kind==="datum" && f.target===sketch.datum);
+    return plane?.kind==="datum" ? plane.name : "Missing plane";
+  }
   if (sketch.plane !== "UV") return sketch.offset ? `${sketch.plane} · ${sketch.offset} mm` : sketch.plane;
   const ref = sketch.support.reference;
   const name = project.parts.find(p => p.id === ref.body)?.name;
@@ -89,7 +102,8 @@ export function canSketch(ref?: Reference) {
 // Always derive axes in the generating body's coordinates before placement.
 // The projected datum is independent of trim area, holes and tessellation.
 export function resolveSupport(project: Project, scene: ReadonlyMap<string, Solid>,
-  reference: Reference | undefined, sourceFrames: ReadonlyMap<string, Attachment>, expected?: FaceSupport): Attachment {
+  reference: Reference | undefined, sourceFrames: ReadonlyMap<string, Attachment>, expected?: FaceSupport,
+  datums:ReadonlyMap<string,Resolved>|undefined = scene instanceof EvaluatedScene ? scene.datums : undefined): Attachment {
   const parsed = supportSchema.safeParse({ kind: "face", convention: "projected-origin-v1", reference, sense: 1 });
   if (!parsed.success) throw Error(unsupported);
   const support = parsed.data;
@@ -116,7 +130,8 @@ export function resolveSupport(project: Project, scene: ReadonlyMap<string, Soli
   if (source) {
     const sketch = project.sketches.find(s => s.id === source);
     if (!sketch) throw Error("Missing source sketch.");
-    const basis = generator ? toolFrame(origin, sketch, sourceFrames)
+    const basis = generator ? toolFrame(origin, sketch, sourceFrames,datums)
+      : sketch.plane === "Datum" ? constructionPlane(sketch.datum,datums)
       : sketch.plane === "UV" ? sourceFrames.get(sketch.id)?.world : frameOf(originBasis(sketch));
     if (!basis) throw Error("Missing upstream sketch frame.");
     datum = intoTarget(basis);

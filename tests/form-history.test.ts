@@ -30,7 +30,8 @@ test("Ordered loft links, hole support, history replay and failed offset recover
       { name:"Height",id:"height",dimension:"length",definition:{ kind:"input",value:75,unit:"mm" } },
     ] },[{ target:"offset:top",parameter:"height" }]);
     const raw = encode(jump(edited,base.index));
-    assert.throws(() => decode(raw.replace("luban/14","luban/13")), /require luban\/14/);
+    assert.deepEqual(decode(raw.replace("luban/15","luban/14")),decode(raw));
+    assert.throws(() => decode(raw.replace("luban/15","luban/13")), /require luban\/14/);
     assert.throws(() => decode(raw.replace("sketch:top","sketch:lost")));
     const reopened = decode(raw);
     await engine.verifyHistory(reopened);

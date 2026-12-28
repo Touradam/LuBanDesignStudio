@@ -5,10 +5,11 @@ import { resolveAxis, revolveSchema } from "./revolve";
 import { checkEdges, edgeLimit, edgeSchema, edgeState, planarSchema } from "./reference-schema";
 import { datums, instanceId, instanceLimit, patternInputs, patternSchema, slots } from "./patterns";
 import { holeSchema } from "./hole";
+import { constructionSchema, datumInputs, datumReference, datumType } from "./construction";
 
 // Feature identity is scoped to a project. The prefixes separate the component,
 // its owned body, and sketch/plane namespaces without duplicating recipe data.
-const ref = z.string().regex(/^(plane|body|sketch|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole|form):[a-zA-Z0-9_-]{1,64}$/);
+const ref = z.string().regex(/^(plane|datum|body|sketch|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole|form):[a-zA-Z0-9_-]{1,64}$/);
 const bodyState = z.string().regex(/^(body|extrude|revolve|turn|modify|combine|finish|pattern|shell|hole|form):[a-zA-Z0-9_-]{1,64}$/);
 export const sourceSchema = z.strictObject({
   kind: z.enum(["plane", "body", "sketch"]), target: identifier, inputs: z.array(ref).max(120),
@@ -30,8 +31,10 @@ const modification = z.discriminatedUnion("operation", [
   step.extend({ operation: z.literal("cut"), parameters: z.union([extrusionSchema, throughSchema]) }),
 ]);
 export type Modification = z.infer<typeof modification>;
-const revolve = extrudeSchema.extend({ kind: z.literal("revolve"), parameters: revolveSchema });
-const turn = step.extend({ kind: z.literal("turn"), operation: z.enum(["join", "cut"]), parameters: revolveSchema });
+const datumRef = z.string().regex(/^datum:[\w-]{1,64}$/);
+const revolve = extrudeSchema.extend({ kind: z.literal("revolve"), parameters: revolveSchema, inputs:z.tuple([sketchRef],datumRef) });
+const turn = step.extend({ kind: z.literal("turn"), operation: z.enum(["join", "cut"]), parameters: revolveSchema,
+  inputs:z.tuple([sketchRef,bodyState],datumRef) });
 export type RevolveFeature = z.infer<typeof revolve>;
 export type Turn = z.infer<typeof turn>;
 export type Sweep = ExtrudeFeature | Modification;
@@ -50,7 +53,7 @@ const finishSchema = z.strictObject({
 });
 export type Finish = z.infer<typeof finishSchema>;
 const pattern = z.strictObject({ kind: z.literal("pattern"), name: step.shape.name,
-  target: identifier.max(48), spec: patternSchema, inputs: z.array(bodyState).min(1).max(4) });
+  target: identifier.max(48), spec: patternSchema, inputs: z.array(z.union([bodyState,datumRef])).min(1).max(4) });
 const copies = pattern.extend({ operation: z.literal("copies"), seed: identifier });
 const replay = pattern.extend({ operation: z.enum(["join", "cut"]), body: identifier, generator: bodyState.optional() });
 export type Pattern = z.infer<typeof copies> | z.infer<typeof replay>;
@@ -78,7 +81,7 @@ export function formInputs(spec: Form["spec"]) {
   return (spec.kind === "sweep" ? [spec.section.sketch,spec.path] : spec.sections.map(s => s.sketch))
     .map(id => `sketch:${id}`);
 }
-export const featureSchema = z.union([sourceSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay, shell, hole, newForm, changeForm]);
+export const featureSchema = z.union([sourceSchema, constructionSchema, extrudeSchema, modification, combineSchema, finishSchema, revolve, turn, copies, replay, shell, hole, newForm, changeForm]);
 export type Feature = z.infer<typeof featureSchema>;
 export const featureId = (feature: Feature) => `${feature.kind}:${feature.target}`;
 export const sourceId = (feature: ProfileFeature) => feature.inputs[0].slice("sketch:".length);
@@ -132,6 +135,7 @@ export function orderFeatures(features: Feature[]): Feature[] {
 
 type Sources = { parts: { id: string; shape: { kind: string; pattern?: string; slot?: string }; name: string; group: string }[]; sketches: Sketch[] };
 export function sketchInput(s: Sketch) {
+  if (s.plane === "Datum") return `datum:${s.datum}`;
   if (s.plane !== "UV") return `plane:${s.plane}`;
   const { body, producer, state } = s.support.reference;
   if (state) return state.includes(":") ? state : `modify:${state}`;
@@ -149,6 +153,11 @@ export function sourceFeatures({ parts, sketches }: Sources): Feature[] {
 }
 export function validateFeatures(project: Sources & { features: Feature[] }) {
   const required = new Map(sourceFeatures(project).map(f => [featureId(f), f]));
+  const construction = new Map(project.features.filter(f=>f.kind==="datum").map(f=>[featureId(f),datumType(f.spec)]));
+  const requireDatum = (id:string,type:string) => {
+    if (id.startsWith("datum:") && construction.get(id)!==type) throw Error(`Missing or incompatible ${type} reference: ${id}.`);
+  };
+  for (const s of project.sketches) if (s.plane==="Datum") requireDatum(sketchInput(s),"plane");
   const steps = bodySteps(project.features);
   const parents = project.features.filter(f => f.kind === "pattern" && f.operation === "copies");
   const outputsById = new Map(project.parts.filter(p => p.shape.kind === "Instance").map(p => [p.id, p.shape]));
@@ -160,6 +169,26 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   const prior: Feature[] = [];
   const repeated = new Set<string>();
   for (const f of project.features) {
+    if (f.kind==="datum") {
+      const s = f.spec, ref = datumReference(s);
+      const expected = datumInputs(s);
+      if (expected.length!==f.inputs.length || expected.some((input,i)=>input!==f.inputs[i]))
+        throw Error(`${f.name}: inconsistent construction inputs.`);
+      if ("plane" in s && typeof s.plane==="string") requireDatum(s.plane,"plane");
+      if ("axis" in s) requireDatum(s.axis,"axis");
+      if ("point" in s) requireDatum(s.point,"point");
+      if ("a" in s) for (const id of f.inputs)
+        requireDatum(id,s.type==="midplane" || s.type==="intersection" ? "plane":"point");
+      if (s.type==="perpendicular" && !project.sketches.some(k=>k.id===s.sketch && !k.archived &&
+        k.entities.some(e=>e.id===s.edge && (e.kind==="line" || e.kind==="arc"))))
+        throw Error(`${f.name}: restore the selected path segment.`);
+      if (ref) {
+        const state = project.features.find(node=>featureId(node)===edgeState(ref));
+        const owner = state && ("output" in state ? state.output : "body" in state ? state.body : state.kind==="body" ? state.target : undefined);
+        if (owner!==ref.body || !project.parts.some(p=>p.id===ref.body && p.group!=="Archive"))
+          throw Error(`${f.name}: missing, archived or incompatible support state.`);
+      }
+    }
     if (f.kind === "form") {
       const inputs = formInputs(f.spec);
       if (new Set(inputs).size !== inputs.length) throw Error(`${f.name}: choose distinct sketches.`);
@@ -180,9 +209,10 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
       const part = project.parts.find(p => p.id === seed);
       const generator = "generator" in f ? f.generator : undefined;
       const inputs = patternInputs(latestState(prior, seed), f.spec, generator);
+      for (const input of inputs) requireDatum(input,f.spec.kind==="mirror"?"plane":"axis");
       if (!part || part.group === "Archive" || part.shape.kind === "Instance")
         throw Error(`${f.name}: choose an active, non-instance source.`);
-      if (inputs.join("|") !== f.inputs.join("|") || inputs.some(id => !prior.some(p => featureId(p) === id)))
+      if (inputs.join("|") !== f.inputs.join("|") || inputs.some(id => !construction.has(id) && !prior.some(p => featureId(p) === id)))
         throw Error(`${f.name}: missing or inconsistent pattern predecessor.`);
       if (datums(f.spec).some(r => !project.parts.some(p => p.id === r.body && p.group !== "Archive")))
         throw Error(`${f.name}: missing or archived reference.`);
@@ -250,8 +280,9 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
   const ordered = crossBodyOrder ?? orderFeatures(project.features);
   const outputs = new Map(project.parts.filter(derived).map(p => [p.id, p]));
   if (outputsById.size) throw Error("Unexpected pattern instance.");
-  if (ordered.length !== required.size + outputs.size + steps.length + parents.length) throw Error("Missing or extra modeling feature.");
+  if (ordered.length !== required.size + outputs.size + steps.length + parents.length + construction.size) throw Error("Missing or extra modeling feature.");
   for (const f of ordered) {
+    if (f.kind==="datum") continue;
     if (f.kind === "form") {
       if ("output" in f && (outputs.get(f.output)?.shape.kind !== "Form" || !outputs.delete(f.output)))
         throw Error(`${f.name}: missing or multiply owned Sweep or Loft output.`);
@@ -268,7 +299,15 @@ export function validateFeatures(project: Sources & { features: Feature[] }) {
       }
       const source = project.sketches.find(s => s.id === sourceId(f));
       if (!source || source.archived) throw Error(`${body.name} needs an active source sketch. Hide it instead of archiving.`);
-      if ("axis" in f.parameters) resolveAxis(source, f.parameters.axis);
+      if (f.kind==="turn" || f.kind==="revolve") {
+        const axis = f.parameters.axis;
+        const input = typeof axis==="object" && "datum" in axis ? `datum:${axis.datum}` : undefined;
+        const base = f.kind==="turn" ? 2 : 1;
+        if (f.inputs.length!==base+Number(!!input) || f.inputs[base]!==input)
+          throw Error("Inconsistent revolution axis dependency.");
+        if (input) requireDatum(input,"axis");
+        else resolveAxis(source,axis);
+      }
       const valid = new Set(source.entities.filter(e => !e.construction && e.kind !== "point").map(e => `${e.kind}:${e.id}`));
       for (const token of f.profile.split(/[,|]/)) if (!valid.delete(token)) {
         const attached = project.sketches.filter(s => s.plane === "UV" && s.support.reference.body === body.id);
