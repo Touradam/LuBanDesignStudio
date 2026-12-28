@@ -35,9 +35,9 @@ function drill(p: Project, body: string, id: string, x: number, y: number) {
     parameters: { mode: "through", direction: "positive" } });
 }
 
-export async function flange(engine: Geometry) {
-  let doc = commitParameters(blank("LuBan-Mounting-Flange-V1"), "Engineering parameters", { create: [
-    ...Object.entries(dimensions).map(([name, value]) => ({ id: name, name, dimension: "length" as const, definition: mm(value) })),
+export function flangeBlank(project: string, sizes: Record<string, number>) {
+  const doc = commitParameters(blank(project), "Engineering parameters", { create: [
+    ...Object.entries(sizes).map(([name, value]) => ({ id: name, name, dimension: "length" as const, definition: mm(value) })),
     ...Object.entries({ OuterRadius: "FlangeDiameter / 2", BoreRadius: "BoreDiameter / 2", BoltRadius: "BoltCircle / 2" })
       .map(([name, definition]) => ({ id: name, name, dimension: "length" as const, definition })),
     { id: "HoleCount", name: "HoleCount", dimension: "scalar", definition: { kind: "input", value: 8 } },
@@ -54,8 +54,12 @@ export async function flange(engine: Geometry) {
   const stock = putRevolve(sketch, { kind: "revolve", target: "ring", output: "flange", inputs: ["sketch:section"],
     profile: regions(entities)[0].ref, parameters: { axis: "vertical", direction: "forward", angle: tau } },
   { ...part("flange", { kind: "Revolution" }), material: "Titanium", name: "Mounting flange" });
-  doc = commit(doc, "Revolve ring", { ...stock, bindings: ["BoreRadius", "OuterRadius", "Thickness"]
+  return commit(doc, "Revolve ring", { ...stock, bindings: ["BoreRadius", "OuterRadius", "Thickness"]
     .map(parameter => ({ target: `sketch:section:${parameter}`, parameter })) });
+}
+
+export async function flange(engine: Geometry) {
+  let doc = flangeBlank("LuBan-Mounting-Flange-V1", dimensions);
   const rim = await apply(engine, current(doc), "chamfer", 1, byRoles("outer:line:p1", "outer:line:p2"), "Chamfer", "flange");
   doc = commit(doc, "Break upper edge", { ...rim, bindings: [...rim.bindings, { target: "finish:Chamfer", parameter: "Chamfer" }] });
   const seed = drill(current(doc), "flange", "Bolt", 35, 0);

@@ -35,7 +35,7 @@ function constrained(entities: Entity[], constraints: Constraint[]) {
   return { entities: solved.entities, constraints };
 }
 
-function disk(target: XY, diameter: number) {
+export function disk(target: XY, diameter: number) {
   return constrained([circle("disk", target, diameter / 2)], [
     { version: 1, id: "center", type: "fixed", refs: [{ entity: "disk", anchor: "center" }], target },
     { version: 1, id: "diameter", type: "diameter", refs: [{ entity: "disk" }], value: diameter,
@@ -43,7 +43,7 @@ function disk(target: XY, diameter: number) {
   ]);
 }
 
-function rectangle(w: number, h: number, center: XY = [0, 0]) {
+export function rectangle(w: number, h: number, center: XY = [0, 0]) {
   const [x, y] = center, a = w / 2, b = h / 2;
   const edges = polygon([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]]);
   return constrained(edges, [
@@ -72,7 +72,7 @@ export class Enclosure {
     return putSketch(this.project, { ...data, plane: "UV", support });
   }
 
-  private async plate(body: "base" | "lid", depth: number, role?: string) {
+  protected async plate(body: "base" | "lid", depth: number, role?: string) {
     const drawing = rectangle(120, 80);
     const name = `Enclosure ${body}`;
     const p = await this.profile(`${body}Plan`, `${name} outline`, drawing, "base", role);
@@ -83,7 +83,7 @@ export class Enclosure {
       position: zero, rotation: zero, shape: { kind: "Extrusion" } }));
   }
 
-  private async modify(id: string, name: string, role: string, drawing: ReturnType<typeof constrained>,
+  protected async modify(id: string, name: string, role: string, drawing: ReturnType<typeof constrained>,
     depth: number | "through" | { join: number }, body = "base") {
     const p = await this.profile(`${id}Plan`, `${name} profile`, drawing, body, role);
     const inputs: [string, string] = [`sketch:${id}Plan`, latestState(p.features, body)];
@@ -121,7 +121,7 @@ export class Enclosure {
     this.doc = commit(this.doc, name, putFinish(p, { ...finish(p, id), name }));
   }
 
-  private corners(body: string, internal = false) {
+  protected corners(body: string, internal = false) {
     const wall = (i: number) => `${internal ? "op:cavity:" : ""}outer:line:p${i}`;
     return this.edges(body, internal ? "inner" : `${body}Round`, internal ? "Cavity corners" : `Round ${body} corners`,
       internal ? 2 : 5, [0, 1, 2, 3].map(i => [wall(i), wall((i + 1) % 4)]));
