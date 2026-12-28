@@ -48,9 +48,7 @@ export function useCandidate(project?: Project) {
   return result?.project === project ? result : undefined;
 }
 
-export function Preview({ scene, project, body, target, isolate = false }: {
-  scene: SceneData; project: Project; body: string; target: string; isolate?: boolean;
-}) {
+function Preview({ scene, project, body, target }: { scene: SceneData; project: Project; body: string; target: string }) {
   return <GraphicsBoundary>
     <Canvas frameloop="demand" camera={{ fov: 35, up: [0, 0, 1], position: [90, -128, 150] }} dpr={[1, 2]}>
       <hemisphereLight intensity={1.65} />
@@ -61,7 +59,7 @@ export function Preview({ scene, project, body, target, isolate = false }: {
         fit clip observe margin={1.55} maxDuration={0.08}>
         {project.parts.map(p => {
           const copy = p.shape.kind === "Instance" && p.shape.pattern === target;
-          if (p.id !== body && (isolate || (!copy && !displayed(project.features, p)))) return null;
+          if (p.id !== body && !copy && !displayed(project.features, p)) return null;
           return <group key={p.id} matrix={placement(p)} matrixAutoUpdate={false}>
             <Surface body={p.id} data={scene.get(p.id)!} accent={copy ? "#209988" : undefined} />
           </group>;
@@ -185,7 +183,7 @@ export default function PatternStudio({ editor: e, existing, close }: {
         join && kind === "mirror" ? "Join" : "Independent bodies"}</span><span className="grow" />
       <Button disabled={e.busy} onClick={() => close(false)}>Cancel</Button>
       <Button variant="default" disabled={!result?.scene || e.busy} onClick={async () => {
-        if (candidate.project && result?.scene && await e.pattern(candidate.project, name, body)) close(true);
+        if (candidate.project && result?.scene && await e.applyFeature(candidate.project, name, body)) close(true);
       }}><Check size={16} />Apply pattern</Button>
     </header>
     <div className="workspace" inert={e.busy}>

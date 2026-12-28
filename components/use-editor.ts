@@ -275,7 +275,7 @@ export function useEditor() {
     reset: (example: boolean) => open(example ? sample() : blank()),
     go: (index: number) => transact(() => jump(state.doc, index), { fit: true }),
     edit: (next: Project, label: string) => transact(() => commit(state.doc, label, next)),
-    pattern: (next: Project, label: string, id: string) =>
+    applyFeature: (next: Project, label: string, id: string) =>
       transact(() => commit(state.doc, label, next), { id, fit: true }),
     fit: () => setFrame(f => f + 1),
   };

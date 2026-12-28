@@ -10,7 +10,7 @@ import type { Edge } from "../../lib/topology";
 import { placement } from "../../lib/placement";
 import { EvaluatedScene } from "../../lib/support";
 
-function View({ title, caption, part, children }: {
+export function View({ title, caption, part, children }: {
   title: string; caption: string; part: Part; children: ReactNode;
 }) {
   return <section className="prism-preview" aria-label={title}>

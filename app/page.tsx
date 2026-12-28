@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Axis3D, Blend, Box, BoxSelect, Check, ChevronDown, ChevronRight, CircleHelp, Download, FilePlus2, LayoutGrid,
   FolderOpen, Grid2X2, History, House, Layers, Layers3, LoaderCircle, Magnet, Maximize, MousePointer2, Variable,
-  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X,
+  Move3D, PanelLeft, PanelRight, PenLine, Redo2, Rotate3D, RotateCw, Save, Undo2, X, CircleDot,
 } from "lucide-react";
 import { Explorer, IconButton, icons, Inspector, TextField } from "../components/panels";
 import { Button } from "../components/ui/button";
@@ -19,13 +19,14 @@ import { edgeLimit, type EdgeRef } from "../lib/reference-schema";
 import { finishModes } from "../components/finish/details";
 import { canSketch, resolveSupport, unsupported } from "../lib/support";
 import type { ViewMemory } from "../components/viewport";
-import type { Pattern } from "../lib/features";
+import type { Machining, Pattern } from "../lib/features";
 
 const Viewport = dynamic(() => import("../components/viewport"), { ssr: false });
 const SketchStudio = dynamic(() => import("../components/sketch/studio"), { ssr: false });
 const ExtrudeStudio = dynamic(() => import("../components/extrude/studio"), { ssr: false });
 const RevolveStudio = dynamic(() => import("../components/revolve"), { ssr: false });
 const PatternStudio = dynamic(() => import("../components/patterns"), { ssr: false });
+const MachiningStudio = dynamic(() => import("../components/machining"), { ssr: false });
 const CombineStudio = dynamic(() => import("../components/combine/studio"), { ssr: false });
 const FinishStudio = dynamic(() => import("../components/finish/studio"), { ssr: false });
 const tools = [
@@ -98,6 +99,13 @@ export default function Studio() {
   const [revolution, setRevolution] = useState<{ initial: Sketch; existing?: RevolveFeature | Turn }>();
   const [combining, setCombining] = useState<{ existing?: Combine }>();
   const [patterning, setPatterning] = useState<{ existing?: Pattern }>();
+  const [machining, setMachining] = useState<{ kind: Machining["kind"]; existing?: Machining }>();
+  function machine(action: Machining | Machining["kind"]) {
+    if (locked) return;
+    if (!e.project.parts.some(p => p.group !== "Archive")) return e.setError("Create a solid first.");
+    e.setError(""); setMenu(false);
+    setMachining(typeof action === "string" ? { kind: action } : { kind: action.kind, existing: action });
+  }
   function pattern(existing?: Pattern) {
     if (locked) return;
     if (!e.project.parts.some(p => p.group !== "Archive" && p.shape.kind !== "Instance"))
@@ -166,7 +174,7 @@ export default function Studio() {
   }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (parameters || sketch || extrusion || revolution || combining || finishing || patterning || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
+      if (parameters || sketch || extrusion || revolution || combining || finishing || patterning || machining || picker.current?.open || help.current?.open || (event.target as Element)?.closest("input,select,textarea")) return;
       const key = event.key.toLowerCase();
       if (key === "escape") {
         setMenu(false); e.setError("");
@@ -197,6 +205,13 @@ export default function Studio() {
     return () => window.removeEventListener("keydown", shortcut);
   });
 
+  if (machining) return <MachiningStudio editor={e} {...machining} close={applied => {
+    setMachining(undefined);
+    if (applied) {
+      e.changeMode("body"); setView("Perspective");
+      setLeft(window.innerWidth > 1000); setRight(window.innerWidth > 1000);
+    } else e.setError("");
+  }} />;
   if (patterning) return <PatternStudio editor={e} {...patterning} close={applied => {
     setPatterning(undefined);
     if (applied) {
@@ -288,7 +303,7 @@ export default function Studio() {
         <Download size={16} /><span>Download</span></Button>
     </header>
     <div className="workspace">
-      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} pattern={pattern} /></aside>}
+      {left && <aside className="left" inert={locked}><Explorer editor={e} close={() => panel("left")} editSketch={editSketch} start={start} combine={combine} finish={finish} pattern={pattern} machine={machine} /></aside>}
       <section className="viewport" aria-label="Model viewport">
         <Viewport editor={e} view={view} choose={choose} grid={grid} axes={axes} memory={camera} />
         <div className="rail">
@@ -313,6 +328,10 @@ export default function Studio() {
           <div className="divider" />
           <button title="Extrude (E)" onClick={() => start()}><Layers3 />Extrude</button>
           <button title="Revolve a sketch" onClick={() => start(undefined, "revolve")}><RotateCw />Revolve</button>
+          <div className="machining-tools" role="group" aria-label="Shell and advanced holes">
+            <button title="Shell a solid" onClick={() => machine("shell")}><BoxSelect />Shell</button>
+            <button title="Simple hole, counterbore or countersink" onClick={() => machine("hole")}><CircleDot />Hole</button>
+          </div>
           <button title="Mirror, Linear Pattern or Circular Pattern" onClick={() => pattern()}><LayoutGrid />Patterns</button>
           <button title="Combine bodies" onClick={() => combine()}><Blend />Combine</button>
           {(["fillet", "chamfer"] as const).map(op => {
@@ -338,7 +357,7 @@ export default function Studio() {
           <Button size="sm" variant="default" onClick={e.approve}>Apply</Button>
           <Button size="sm" onClick={e.cancel}>Cancel</Button></div>}
       </section>
-      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} pattern={pattern} /></aside>}
+      {right && <aside className="right" inert={e.busy}><Inspector editor={e} close={() => panel("right")} start={start} editSketch={editSketch} onFace={onFace} combine={combine} finish={finish} pattern={pattern} machine={machine} /></aside>}
     </div>
     <Timeline editor={e} />
     {parameters && <Parameters editor={e} close={() => setParameters(false)} />}

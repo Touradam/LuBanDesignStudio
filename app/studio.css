@@ -123,6 +123,13 @@ aside { display: flex; flex-direction: column; background: white; flex: none; z-
 .tools button { display: flex; flex-direction: column; gap: 4px; align-items: center; border-radius: 8px; justify-content: center; width: clamp(49px, 4.4vw, 65px); height: 54px; font-size: 11px; font-weight: 510; }
 .tools button:hover { background: var(--color-muted); }
 .tools button[data-active=true] { background: var(--color-ink); color: white; }
+.tools .machining-tools { display: grid; gap: 2px; }
+.tools .machining-tools button { flex-direction: row; justify-content: flex-start; width: 65px; padding: 0 6px; height: 27px; }
+.tools .machining-tools svg { width: 16px; height: 16px; }
+@media (pointer: coarse) {
+  .tools .machining-tools { display: flex; }
+  .tools .machining-tools button { flex-direction: column; justify-content: center; width: 46px; height: 54px; }
+}
 .tools svg { width: 19px; height: 19px; }
 .tools .divider { margin: 0 4px; height: 31px; }
 .view-tools { top: 50%; right: 16px; transform: translateY(-50%); display: flex; flex-direction: column; gap: 3px; padding: 4px; }
